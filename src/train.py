@@ -1,6 +1,5 @@
 from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
-from sklearn.model_selection import train_test_split
 import joblib
 import pandas as pd
 from pathlib import Path
@@ -19,6 +18,7 @@ from sklearn.compose import make_column_transformer
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.model_selection import KFold, train_test_split
 
 from xgboost import XGBRegressor
 from catboost import CatBoostRegressor
@@ -140,12 +140,13 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     
     # Train model
     if isinstance(model, CatBoostRegressor):
-        model.fit(X_train, y_train, cat_features=["crop_species", "state","crop_type", "district"])
+        model.fit(X_train, y_train, cat_features=["crop_species", "state","crop_type"])
     else:
         model.fit(X_train, y_train)
 
     # Make predictions
     predictions = model.predict(X_test)
+    predictions = np.maximum(predictions, 0) #negative yield is impossible
 
     # look at errors
     errors = pd.DataFrame({
@@ -169,7 +170,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     })
 
     # Print results
-    print_crop_specific_results(results, y_train, X_train)
+    #print_crop_specific_results(results, y_train, X_train)
 
     # Evaluate model
     mae = mean_absolute_error(y_test, predictions)
@@ -185,26 +186,18 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     }
 
 
-    print("Actual range:", y_test.min(), y_test.max())
-    print("Predicted range:", np.min(predictions), np.max(predictions))
-    print("Actual std:", y_test.std())
-    print("Predicted std:", np.std(predictions))
+    # print("Actual range:", y_test.min(), y_test.max())
+    # print("Predicted range:", np.min(predictions), np.max(predictions))
+    # print("Actual std:", y_test.std())
+    # print("Predicted std:", np.std(predictions))
 
-    print(f"Model: {results['model']}")
-    print(f"MAE:  {mae:.4f}")
-    print(f"RMSE: {rmse:.4f}")
-    print(f"R²:   {r2:.4f}")
+    # print(f"Model: {results['model']}")
+    # print(f"MAE:  {mae:.4f}")
+    # print(f"RMSE: {rmse:.4f}")
+    # print(f"R²:   {r2:.4f}")
 
     return model, results
 
-
-def combined_dss():
-    #TODO: Implement a combined decision support system that 
-    # integrates both the crop suitability ranking and the yield 
-    # prediction model. This function will take farmer inputs, rank crops
-    # based on suitability, and then predict expected yields for the top-ranked
-    # crops.
-    return None
 
 
 def create_models(preprocessor):
@@ -292,7 +285,7 @@ def create_models(preprocessor):
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
-        cat_features=["crop_species", "state","crop_type", "district"]
+        cat_features=["crop_species", "state","crop_type"]
     )
 
     # 6. LightGBM
@@ -316,11 +309,11 @@ def create_models(preprocessor):
     models = {
         #"Linear Regression": linear_model,
         #"Decision Tree": decision_tree_model,
-        "Random Forest": random_forest_model,
+        #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
         "XGBoost": xgboost_model,
         "CatBoost": catboost_model,
-        "LightGBM": lightgbm_model
+        #"LightGBM": lightgbm_model
     }
 
     return models
@@ -330,7 +323,7 @@ def main() -> None:
     X, y = load_yield_data_features()
 
     # optional feature processing (dependant on model)
-    categorical_features = [ "crop_species", "district","state", "crop_type"]
+    categorical_features = [ "crop_species","state", "crop_type"]
     numerical_features = [
         'temperature_range',
         'avg_temp_max',
@@ -342,8 +335,8 @@ def main() -> None:
         "soc",
         "cec",
         "nitrogen",
-        # "clay",
-        # "total_rainfall",
+        "clay",
+        "total_rainfall",
         # 'et0_fao_evapotranspiration',
         # 'sunshine_duration',
         # 'precipitation_hours',
@@ -353,9 +346,12 @@ def main() -> None:
     #limit columns in X to only those in categorical_features and numerical_features
     X = X[categorical_features + numerical_features]
 
-    # get split
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-
+    # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
+    kf = KFold(
+        n_splits=10,
+        shuffle=True,
+        random_state=42
+    )
 
     categorical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="most_frequent")),
@@ -379,12 +375,45 @@ def main() -> None:
 
     results_df = pd.DataFrame(columns=["Model", "MAE", "RMSE", "R2"])
 
+
     for name, model in models_list.items():
-        print(f"Evaluating {name}")
-        model, results = train_crop_yield_model(X_train , X_test, y_train, y_test, model)
-        results_df = pd.concat([results_df, pd.DataFrame( [results]) ], ignore_index=True)
+
+        r2_scores = []
+        mae_scores = []
+        rmse_scores = []
+
+        for train_idx, test_idx in kf.split(X):
+
+            X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+            y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+
+            print(f"Evaluating {name}")
+
+            model, results_1fold = train_crop_yield_model(X_train , X_test, y_train, y_test, model)
+            r2_scores.append(results_1fold["R2"])
+            mae_scores.append(results_1fold["MAE"])
+            rmse_scores.append(results_1fold["RMSE"])
+
+            print(results_1fold["R2"])
+
+        results_5fold = {
+            "Model": name,
+            "MAE": np.mean(mae_scores),
+            "RMSE": np.mean(rmse_scores),
+            "R2": np.mean(r2_scores),
+            "R2_std": np.std(r2_scores)
+        }
+
+        print(f"Results for {name} after 10-fold cross-validation:")
+        print(f"Model: {results_5fold['Model']}")
+        print(f"MAE:  {results_5fold['MAE']:.4f}")
+        print(f"RMSE: {results_5fold['RMSE']:.4f}")
+        print(f"R²: {results_5fold['R2']:.4f} ± {results_5fold['R2_std']:.4f}")
+
+        results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
+
         #final model
-        joblib.dump(model, MODEL_DATA_DIR / f"{name}.pkl")
+        #joblib.dump(model, MODEL_DATA_DIR / f"{name}.pkl")
 
     # save results
     output_path = output_path = MODEL_DATA_DIR / f"results.csv"
