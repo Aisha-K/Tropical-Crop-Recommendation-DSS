@@ -217,6 +217,16 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
 
     return joined.drop(columns=["_match_name", "__eco_row_id"])
 
+def remove_rows(df):
+    #remove yield more than 600 tonnes/hectare, probably an input error
+    if 'yield' in df.columns:
+        df = df[df['yield']<600]
+    # remove bees, mushrooms (too vague), and swamp willow weed from the yield dataset
+    df = df[df['crop_species']!="kelulut_bee"]
+    df = df[df['crop_species']!="mushroom"]
+    df = df[df['crop_species']!="swamp_willow_weed"]
+
+    return df
 
 #--------------------------------- MAIN
 
@@ -309,13 +319,8 @@ def main() -> None:
         )
 
     ##----- Yield df merging
-    #remove yield more than 600 tonnes/hectare, probably an input error
-    new_yield_df = new_yield_df[new_yield_df['yield']<600]
-    # remove bees, mushrooms (too vague), and swamp willow weed from the yield dataset
-    new_yield_df = new_yield_df[new_yield_df['crop_species']!="kelulut_bee"]
-    new_yield_df = new_yield_df[new_yield_df['crop_species']!="mushroom"]
-    new_yield_df = new_yield_df[new_yield_df['crop_species']!="swamp_willow_weed"]
-
+    #remove certain rows
+    new_yield_df = remove_rows(new_yield_df)
 
     # join 2017 data to yield dataset
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
