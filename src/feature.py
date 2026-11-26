@@ -53,11 +53,14 @@ def remove_extreme_yield_outliers(
 	)
 	removed = frame.loc[~keep, display_columns]
 	
-	print(f"Removed {len(removed)} extreme yield outlier(s).")
-	if not removed.empty:
-		print(removed.to_string(index=True))
+	# print(f"Removed {len(removed)} extreme yield outlier(s).")
+	# if not removed.empty:
+	# 	print(removed.to_string(index=True))
 
 	return frame.loc[keep].copy()
+
+
+
 
 def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -> Tuple[pd.DataFrame, Optional[pd.Series]]:
 	"""Load the dataset from an explicit path or common project locations."""
@@ -67,8 +70,8 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 			frame= pd.read_csv(csv_path)
 
 	print(f"Loaded {len(frame)} rows from {csv_path}")
-	#if target_col == "yield" and "crop_species" in frame.columns:
-	#	frame = remove_extreme_yield_outliers(frame, yield_col=target_col)
+	if target_col == "yield" and "crop_species" in frame.columns:
+		frame = remove_extreme_yield_outliers(frame, yield_col=target_col, iqr_multiplier=4.0, min_group_size=4)
 
 	print(f"After removing extreme yield outliers, {len(frame)} rows remain.")
 

@@ -9,3 +9,5 @@ models
 .cache.sqlite
 *.csv
 *.tsv
+catboost_info/*
+src/__pycache__/*

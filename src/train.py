@@ -1,3 +1,6 @@
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.svm import SVR
+
 from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
 import joblib
@@ -11,7 +14,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LinearRegression
 from sklearn.tree import DecisionTreeRegressor
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.ensemble import RandomForestRegressor, VotingRegressor , AdaBoostRegressor, GradientBoostingRegressor, ExtraTreesRegressor, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.compose import make_column_transformer
@@ -116,6 +119,7 @@ def print_crop_specific_results(results, y_train, X_train):
         .apply(lambda g: pd.Series({
             "n_test": len(g),
             "MAE": mean_absolute_error(g["actual"], g["y_pred"]),
+            "Relative_MAE": mean_absolute_error(g["actual"], g["y_pred"]) / g["actual"].mean(),
             "Baseline_MAE": mean_absolute_error(g["actual"], g["baseline_pred"]),
             "actual_median": g["actual"].median(),
             "actual_mean": g["actual"].mean()
@@ -140,7 +144,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     
     # Train model
     if isinstance(model, CatBoostRegressor):
-        model.fit(X_train, y_train, cat_features=["crop_species", "state","crop_type"])
+        model.fit(X_train, y_train, cat_features=["crop_species", "state","crop_type", "district"])
     else:
         model.fit(X_train, y_train)
 
@@ -170,7 +174,8 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     })
 
     # Print results
-    print_crop_specific_results(results, y_train, X_train)
+    #print_crop_specific_results(results, y_train, X_train)
+    evaluate_feature_importance(model, X_train.columns)
 
     # Evaluate model
     mae = mean_absolute_error(y_test, predictions)
@@ -185,20 +190,80 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
         "R2": r2,
     }
 
-
-    # print("Actual range:", y_test.min(), y_test.max())
-    # print("Predicted range:", np.min(predictions), np.max(predictions))
-    # print("Actual std:", y_test.std())
-    # print("Predicted std:", np.std(predictions))
-
-    # print(f"Model: {results['model']}")
-    # print(f"MAE:  {mae:.4f}")
-    # print(f"RMSE: {rmse:.4f}")
-    # print(f"R²:   {r2:.4f}")
-
     return model, results
 
+def evaluate_feature_importance_simple(model, feature_names):
+    """Evaluate and print feature importance for tree-based models."""
+    if hasattr(model, "feature_importances_"):
+        importances = model.feature_importances_
+        importance_df = pd.DataFrame({
+            "feature": feature_names,
+            "importance": importances
+        }).sort_values(by="importance", ascending=False)
 
+        print("Feature Importance:")
+        print(importance_df)
+    #else:
+    #    print(f"Model {type(model).__name__} does not support feature importance.")
+
+
+def evaluate_feature_importance(model, feature_names=None):
+    """Extract feature importance from tree-based and linear models."""
+
+    # Unwrap TransformedTargetRegressor, if present
+    fitted_model = (
+        model.regressor_
+        if hasattr(model, "regressor_")
+        else model
+    )
+
+    # Unwrap Pipeline, if present
+    if hasattr(fitted_model, "named_steps"):
+        steps = fitted_model.named_steps
+        estimator = list(steps.values())[-1]
+
+        # Get names after preprocessing (including one-hot encoding)
+        preprocessor = list(steps.values())[0]
+
+        if hasattr(preprocessor, "get_feature_names_out"):
+            feature_names = preprocessor.get_feature_names_out()
+
+    else:
+        estimator = fitted_model
+
+    # Tree-based models
+    if hasattr(estimator, "feature_importances_"):
+        importances = estimator.feature_importances_
+
+        importance_df = pd.DataFrame({
+            "feature": feature_names,
+            "importance": importances
+        }).sort_values("importance", ascending=False)
+
+        print("Feature Importance:")
+        print(importance_df)
+
+    # Linear models
+    elif hasattr(estimator, "coef_"):
+        coefficients = np.asarray(estimator.coef_).flatten()
+
+        importance_df = pd.DataFrame({
+            "feature": feature_names,
+            "coefficient": coefficients,
+            "absolute_coefficient": np.abs(coefficients)
+        }).sort_values(
+            "absolute_coefficient",
+            ascending=False
+        )
+
+        print("Linear Model Coefficients:")
+        print(importance_df)
+
+    else:
+        print("This model does not expose feature importance or coefficients.")
+        return None
+
+    return importance_df
 
 def create_models(preprocessor):
     # 1. Linear Regression
@@ -302,8 +367,8 @@ def create_models(preprocessor):
         #l2_leaf_reg=5, #3,5,10
         loss_function="RMSE",
         verbose=0,
-        random_seed=42#,
-        #cat_features=["crop_species", "state","crop_type"]
+        random_seed=42,
+        #cat_features=["crop_species", "state","crop_type", "district"]
     )
 
     # 6. LightGBM
@@ -324,14 +389,57 @@ def create_models(preprocessor):
         inverse_func=np.expm1
     )
 
+    extra_trees_model = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ('preprocessor', preprocessor),
+            ('model', ExtraTreesRegressor(
+                n_estimators=300,
+                max_features=1.0,
+                min_samples_leaf=2,
+                random_state=42,
+                n_jobs=-1
+            ))
+        ]),
+        func=np.log1p,
+        inverse_func=np.expm1
+    )
+
+    hist_gradient_model = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ('preprocessor', preprocessor),
+            ('model', HistGradientBoostingRegressor(
+                max_iter=300,
+                learning_rate=0.05,
+                max_leaf_nodes=15,
+                l2_regularization=1.0,
+                random_state=42
+            ))
+        ]),
+        func=np.log1p,
+        inverse_func=np.expm1
+    )
+
+    ensemble = VotingRegressor(
+        estimators=[
+            ("xgboost", xgboost_model),
+            ("linear", linear_model),
+            ("lightgbm", lightgbm_model)
+        ],
+        weights=[1, 1, 1],
+        n_jobs=-1
+    )
+
     models = {
-        #"Linear Regression": linear_model,
+        "ensemble": ensemble, #0.41
+        #"Hist Gradient Boosting": hist_gradient_model,
+        #"Extra Trees Regressor": extra_trees_model,
+        #"Linear Regression": linear_model, #0.39
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        "XGBoost": xgboost_model,
-        "CatBoost": catboost_model,
-        #"LightGBM": lightgbm_model
+        #"XGBoost": xgboost_model, #0.36
+        #"LightGBM": lightgbm_model, #0.35
+        "CatBoost": catboost_model #0.4
     }
 
     return models
@@ -341,20 +449,20 @@ def main() -> None:
     X, y = load_yield_data_features()
 
     # optional feature processing (dependant on model)
-    categorical_features = [ "crop_species","state", "crop_type"]
+    categorical_features = [ "crop_species","state", "crop_type", "district"]
     numerical_features = [
         'temperature_range',
-        # 'avg_temp_max',
-        # 'avg_temp_min',
+        'avg_temp_max',
+        'avg_temp_min',
         "diff_from_maxtmp",
         "diff_from_mintmp",
-        #"ph_diff",
+        "ph_diff", #remove
         "pH",
         "soc",
         "cec",
         "nitrogen",
         "clay",
-        #"total_rainfall",
+        "total_rainfall", #remove
         # 'et0_fao_evapotranspiration',
         # 'sunshine_duration',
         # 'precipitation_hours',
@@ -388,6 +496,13 @@ def main() -> None:
         ("numerical", numerical_pipeline, numerical_features),
     ])
 
+    #for hist_gradient model
+    preprocessor_sparse = ColumnTransformer(
+    transformers=[
+        ("cat", OneHotEncoder(handle_unknown="ignore"), categorical_features),
+        ("num", StandardScaler(), numerical_features)
+    ],
+    sparse_threshold=0)
 
     #create models
     models_list = create_models(preprocessor)

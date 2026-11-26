@@ -309,12 +309,13 @@ def main() -> None:
         )
 
     ##----- Yield df merging
-    #outlier management, remove extreme outliers with yield more than 600 tonnes/hectare
+    #remove yield more than 600 tonnes/hectare, probably an input error
     new_yield_df = new_yield_df[new_yield_df['yield']<600]
     # remove bees, mushrooms (too vague), and swamp willow weed from the yield dataset
     new_yield_df = new_yield_df[new_yield_df['crop_species']!="kelulut_bee"]
     new_yield_df = new_yield_df[new_yield_df['crop_species']!="mushroom"]
     new_yield_df = new_yield_df[new_yield_df['crop_species']!="swamp_willow_weed"]
+
 
     # join 2017 data to yield dataset
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
@@ -342,9 +343,6 @@ def main() -> None:
         sort = False,
         validate = "many_to_one"
     )
-
-    yield_with_climate_df['diff_from_maxtmp'] = yield_with_climate_df['avg_temp_max'] - yield_with_climate_df['TMAX']
-    yield_with_climate_df['diff_from_mintmp'] = yield_with_climate_df['avg_temp_min'] - yield_with_climate_df['TMIN']
 
     dataframes.append(("yield_with_climate", yield_with_climate_df))
 
