@@ -115,7 +115,7 @@ def print_crop_specific_results(results, y_train, X_train):
         results.groupby("crop_species")
         .apply(lambda g: pd.Series({
             "n_test": len(g),
-            "XGB_MAE": mean_absolute_error(g["actual"], g["xgb_pred"]),
+            "MAE": mean_absolute_error(g["actual"], g["y_pred"]),
             "Baseline_MAE": mean_absolute_error(g["actual"], g["baseline_pred"]),
             "actual_median": g["actual"].median(),
             "actual_mean": g["actual"].mean()
@@ -125,7 +125,7 @@ def print_crop_specific_results(results, y_train, X_train):
 
     comparison["MAE_improvement_pct"] = (
         100 * (
-            comparison["Baseline_MAE"] - comparison["XGB_MAE"]
+            comparison["Baseline_MAE"] - comparison["MAE"]
         ) / comparison["Baseline_MAE"].replace(0, np.nan)
     )
 
@@ -166,11 +166,11 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     results = pd.DataFrame({
         "crop_species": X_test["crop_species"].to_numpy(),
         "actual": np.asarray(y_test).ravel(),
-        "xgb_pred": np.asarray(predictions).ravel()
+        "y_pred": np.asarray(predictions).ravel()
     })
 
     # Print results
-    #print_crop_specific_results(results, y_train, X_train)
+    print_crop_specific_results(results, y_train, X_train)
 
     # Evaluate model
     mae = mean_absolute_error(y_test, predictions)
@@ -221,16 +221,6 @@ def create_models(preprocessor):
         )
 
     # 3. Random Forest
-    #no log scale version
-    # random_forest_model = make_pipeline(
-    #     preprocessor,
-    #     RandomForestRegressor(
-    #         n_estimators=200,
-    #         max_depth=None,
-    #         random_state=42,
-    #         n_jobs=-1
-    #     )
-    # )
 
     random_forest_model = TransformedTargetRegressor(
         regressor=Pipeline([
@@ -277,15 +267,43 @@ def create_models(preprocessor):
         inverse_func=np.expm1
     )
 
+    # xgboost_model =  XGBRegressor(
+    #         n_estimators=300,
+    #         learning_rate=0.05,
+    #         max_depth=5,
+    #         objective="reg:squarederror",
+    #         random_state=42,
+    #         enable_categorical=True,
+    #         n_jobs=-1
+    #     )
+
     # 6. Catboost
+    # catboost_model = TransformedTargetRegressor(
+    # regressor=Pipeline([
+    #     ('preprocessor', preprocessor),
+    #     ('model', CatBoostRegressor(
+    #         iterations=500,
+    #         learning_rate=0.05,
+    #         depth=6,
+    #         loss_function="RMSE",
+    #         verbose=0,
+    #         random_seed=42#,
+    #         #cat_features=("crop_species", "state","crop_type")
+    #     )
+    #     )]),
+    #     # func=np.log1p,
+    #     # inverse_func=np.expm1
+    # )
+
     catboost_model = CatBoostRegressor(
-        iterations=500,
-        learning_rate=0.05,
-        depth=6,
+        iterations=500, #500, 1000
+        learning_rate=0.05, # 0.03, 1
+        depth=8, # 4, 6, 8
+        #l2_leaf_reg=5, #3,5,10
         loss_function="RMSE",
         verbose=0,
-        random_seed=42,
-        cat_features=["crop_species", "state","crop_type"]
+        random_seed=42#,
+        #cat_features=["crop_species", "state","crop_type"]
     )
 
     # 6. LightGBM
@@ -326,29 +344,32 @@ def main() -> None:
     categorical_features = [ "crop_species","state", "crop_type"]
     numerical_features = [
         'temperature_range',
-        'avg_temp_max',
-        'avg_temp_min',
+        # 'avg_temp_max',
+        # 'avg_temp_min',
         "diff_from_maxtmp",
         "diff_from_mintmp",
-        "ph_diff",
-        # "pH",
+        #"ph_diff",
+        "pH",
         "soc",
         "cec",
         "nitrogen",
         "clay",
-        "total_rainfall",
+        #"total_rainfall",
         # 'et0_fao_evapotranspiration',
         # 'sunshine_duration',
         # 'precipitation_hours',
         # 'shortwave_radiation_sum'
     ]
 
+    # for col in categorical_features:
+    #     X[col] = X[col].astype("category")
+
     #limit columns in X to only those in categorical_features and numerical_features
     X = X[categorical_features + numerical_features]
 
     # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
     kf = KFold(
-        n_splits=10,
+        n_splits=5,
         shuffle=True,
         random_state=42
     )
@@ -404,7 +425,7 @@ def main() -> None:
             "R2_std": np.std(r2_scores)
         }
 
-        print(f"Results for {name} after 10-fold cross-validation:")
+        print(f"Results for {name} after 5-fold cross-validation:")
         print(f"Model: {results_5fold['Model']}")
         print(f"MAE:  {results_5fold['MAE']:.4f}")
         print(f"RMSE: {results_5fold['RMSE']:.4f}")
