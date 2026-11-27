@@ -1,0 +1,23 @@
+# Import the function from  sibling scripts
+import fetch_climate_data
+import fetch_price_data
+import pandas as pd
+import data_processing
+import fetch_soil_data
+import train
+
+
+def main():
+    #fetch data
+    fetch_climate_data.main(start_batch_two=-1)
+    fetch_price_data.main()
+    fetch_soil_data.main()
+
+    #process data
+    data_processing.main()
+
+    # train the model and save it
+    train.main()
+
+if __name__ == "__main__":
+    main()

@@ -70,7 +70,7 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
 
     if(index == 3): #2017 data for yield
-        annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
+        annual_averages = climate_df.groupby(["state","district"], as_index=False).agg({
             "temperature_2m_max": "mean",
             "temperature_2m_min": "mean",
             "temperature_2m_mean": 'mean',
