@@ -1,14 +1,18 @@
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.svm import SVR
 
+#my files
 from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
+
+#other general
+import copy
 import joblib
 import pandas as pd
 from pathlib import Path
 import numpy as np
 
 # ML specific libraries
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.svm import SVR
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import make_pipeline
@@ -22,7 +26,6 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.model_selection import KFold, train_test_split
-
 from xgboost import XGBRegressor
 from catboost import CatBoostRegressor
 from lightgbm import LGBMRegressor
@@ -103,7 +106,6 @@ def print_crop_specific_results(results, y_train, X_train):
         .median()
     )
 
-    
     # Global training median as fallback for unseen crops
     global_median = np.median(np.asarray(y_train).ravel())
     print(results)
@@ -138,6 +140,16 @@ def print_crop_specific_results(results, y_train, X_train):
         .sort_values("MAE_improvement_pct", ascending=False)
         .to_string(index=False)
     )
+
+def predict_crop_mean_baseline(X_train, y_train, X_test):
+    """Predict test yields from training-fold crop means, with a global-mean fallback."""
+    train_yields = np.asarray(y_train).ravel()
+    crop_means = pd.DataFrame({
+        "crop_species": X_train["crop_species"].to_numpy(),
+        "yield": train_yields,
+    }).groupby("crop_species")["yield"].mean()
+    return X_test["crop_species"].map(crop_means).fillna(train_yields.mean()).to_numpy()
+
 
 def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     """Train a crop yield prediction model and evaluate its performance."""
@@ -188,6 +200,11 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
         "MAE": mae,
         "RMSE": rmse,
         "R2": r2,
+        "predictions": pd.DataFrame({
+            "crop_species": X_test["crop_species"].to_numpy(),
+            "actual": np.asarray(y_test).ravel(),
+            "y_pred": np.asarray(predictions).ravel(),
+        }),
     }
 
     return model, results
@@ -265,7 +282,15 @@ def evaluate_feature_importance(model, feature_names=None):
 
     return importance_df
 
-def create_models(preprocessor):
+
+class CloneableCatBoostRegressor(CatBoostRegressor):
+    def __sklearn_clone__(self):
+        params = self.get_params(deep=False)
+        return type(self)(
+            **{k: copy.deepcopy(v) for k, v in params.items()}
+        )
+
+def create_models(preprocessor, cat_features_i):
     # 1. Linear Regression
     linear_model = make_pipeline(
         preprocessor,
@@ -360,7 +385,7 @@ def create_models(preprocessor):
     #     # inverse_func=np.expm1
     # )
 
-    catboost_model = CatBoostRegressor(
+    catboost_model_for_ensemble = CloneableCatBoostRegressor(
         iterations=500, #500, 1000
         learning_rate=0.05, # 0.03, 1
         depth=8, # 4, 6, 8
@@ -368,7 +393,17 @@ def create_models(preprocessor):
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
-        #cat_features=["crop_species", "state","crop_type", "district"]
+        cat_features=cat_features_i
+    )
+
+    catboost_model = CloneableCatBoostRegressor(
+        iterations=500, #500, 1000
+        learning_rate=0.05, # 0.03, 1
+        depth=8, # 4, 6, 8
+        #l2_leaf_reg=5, #3,5,10
+        loss_function="RMSE",
+        verbose=0,
+        random_seed=42,
     )
 
     # 6. LightGBM
@@ -421,7 +456,7 @@ def create_models(preprocessor):
 
     ensemble = VotingRegressor(
         estimators=[
-            ("xgboost", xgboost_model),
+            ("catboost_e", catboost_model_for_ensemble),
             ("linear", linear_model),
             ("lightgbm", lightgbm_model)
         ],
@@ -430,10 +465,10 @@ def create_models(preprocessor):
     )
 
     models = {
-        "ensemble": ensemble, #0.41
+        "Ensemble": ensemble, #0.43
         #"Hist Gradient Boosting": hist_gradient_model,
         #"Extra Trees Regressor": extra_trees_model,
-        #"Linear Regression": linear_model, #0.39
+        "Linear Regression": linear_model, #0.39
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
@@ -497,28 +532,43 @@ def main() -> None:
     ])
 
     #for hist_gradient model
-    preprocessor_sparse = ColumnTransformer(
-    transformers=[
-        ("cat", OneHotEncoder(handle_unknown="ignore"), categorical_features),
-        ("num", StandardScaler(), numerical_features)
-    ],
-    sparse_threshold=0)
+    #preprocessor_sparse = ColumnTransformer(
+    # transformers=[
+    #     ("cat", OneHotEncoder(handle_unknown="ignore"), categorical_features),
+    #     ("num", StandardScaler(), numerical_features)
+    # ],
+    # sparse_threshold=0)
+
+    cat_feature_indices = [
+        X.columns.get_loc(col)
+        for col in categorical_features
+    ]
 
     #create models
-    models_list = create_models(preprocessor)
+    models_list = create_models(preprocessor, cat_features_i=cat_feature_indices)
 
     #train and evaluate models
 
     results_df = pd.DataFrame(columns=["Model", "MAE", "RMSE", "R2"])
+    cv_folds = list(kf.split(X))
+    # Compute the baseline once for each fold and reuse it for every AI model.
+    fold_baseline_predictions = []
+    
+    for train_idx, test_idx in cv_folds:
+        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+        y_train = y.iloc[train_idx]
 
+        fold_baseline_predictions.append(
+            predict_crop_mean_baseline(X_train, y_train, X_test)
+        )
 
     for name, model in models_list.items():
 
-        r2_scores = []
-        mae_scores = []
-        rmse_scores = []
+        oof_predictions = []
 
-        for train_idx, test_idx in kf.split(X):
+        for fold, ((train_idx, test_idx), baseline_predictions) in enumerate(
+            zip(cv_folds, fold_baseline_predictions), start=1
+        ):
 
             X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
             y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
@@ -526,25 +576,53 @@ def main() -> None:
             print(f"Evaluating {name}")
 
             model, results_1fold = train_crop_yield_model(X_train , X_test, y_train, y_test, model)
-            r2_scores.append(results_1fold["R2"])
-            mae_scores.append(results_1fold["MAE"])
-            rmse_scores.append(results_1fold["RMSE"])
+            fold_predictions = results_1fold["predictions"].copy()
+            fold_predictions["baseline_pred"] = baseline_predictions
+            fold_predictions["fold"] = fold
+            oof_predictions.append(fold_predictions)
 
             print(results_1fold["R2"])
 
+        # Evaluate from concatenated out-of-fold predictions, with each baseline
+        # prediction calculated using only that fold's training partition.
+        oof_results = pd.concat(oof_predictions, ignore_index=True)
+        ai_mae = mean_absolute_error(oof_results["actual"], oof_results["y_pred"])
+        ai_rmse = mean_squared_error(oof_results["actual"], oof_results["y_pred"]) ** 0.5
+        ai_r2 = r2_score(oof_results["actual"], oof_results["y_pred"])
+        ai_r2_std = oof_results.groupby("fold").apply(
+            lambda fold_results: r2_score(
+                fold_results["actual"], fold_results["y_pred"]
+            )).std()
+        baseline_mae = mean_absolute_error(oof_results["actual"], oof_results["baseline_pred"])
+        baseline_rmse = mean_squared_error(oof_results["actual"], oof_results["baseline_pred"]) ** 0.5
+        baseline_r2 = r2_score(oof_results["actual"], oof_results["baseline_pred"])
+        mae_improvement = 100 * (baseline_mae - ai_mae) / baseline_mae if baseline_mae else np.nan
+        rmse_improvement = 100 * (baseline_rmse - ai_rmse) / baseline_rmse if baseline_rmse else np.nan
+
         results_5fold = {
             "Model": name,
-            "MAE": np.mean(mae_scores),
-            "RMSE": np.mean(rmse_scores),
-            "R2": np.mean(r2_scores),
-            "R2_std": np.std(r2_scores)
+            "MAE": ai_mae,
+            "RMSE": ai_rmse,
+            "R2": ai_r2,
+            "R2_std": ai_r2_std,
+            "Baseline_MAE": baseline_mae,
+            "Baseline_RMSE": baseline_rmse,
+            "Baseline_R2": baseline_r2,
+            "MAE_improvement_pct": mae_improvement,
+            "RMSE_improvement_pct": rmse_improvement,
         }
 
-        print(f"Results for {name} after 5-fold cross-validation:")
+        print(f"Results for {name} (out-of-fold):")
         print(f"Model: {results_5fold['Model']}")
         print(f"MAE:  {results_5fold['MAE']:.4f}")
         print(f"RMSE: {results_5fold['RMSE']:.4f}")
         print(f"R²: {results_5fold['R2']:.4f} ± {results_5fold['R2_std']:.4f}")
+        print("Crop-mean baseline (out-of-fold):")
+        print(f"MAE:  {baseline_mae:.4f}")
+        print(f"RMSE: {baseline_rmse:.4f}")
+        print(f"R²:   {baseline_r2:.4f}")
+        print(f"AI MAE improvement over baseline:  {mae_improvement:.2f}%")
+        print(f"AI RMSE improvement over baseline: {rmse_improvement:.2f}%")
 
         results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
 
