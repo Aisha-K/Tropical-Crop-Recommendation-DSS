@@ -49,7 +49,7 @@ def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, s
 
     all_weather_data = []
     failed_batches = []
-    batch_size = 10
+    batch_size = 20
     if start_batch < 1:
         raise ValueError("start_batch must be at least 1")
 
@@ -123,10 +123,10 @@ def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, s
                     "temperature_2m_max": daily.Variables(1).ValuesAsNumpy(),
                     "temperature_2m_min": daily.Variables(2).ValuesAsNumpy(),
                     "rain_sum": daily.Variables(3).ValuesAsNumpy(),
-                    "et0_fao_evapotranspiration": daily.Variables(4).ValuesAsNumpy(),
-                    "sunshine_duration": daily.Variables(5).ValuesAsNumpy(),
-                    "precipitation_hours": daily.Variables(6).ValuesAsNumpy(),
-                    "shortwave_radiation_sum": daily.Variables(7).ValuesAsNumpy(),
+                    #"et0_fao_evapotranspiration": daily.Variables(4).ValuesAsNumpy(),
+                    #"sunshine_duration": daily.Variables(5).ValuesAsNumpy(),
+                    #"precipitation_hours": daily.Variables(6).ValuesAsNumpy(),
+                    #"shortwave_radiation_sum": daily.Variables(7).ValuesAsNumpy(),
                 })
 
                 all_weather_data.append(daily_dataframe)
@@ -193,29 +193,30 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
     lat_long_df = get_lat_long_per_district(district_map)
     lat_long_df.to_csv("district_lat_long_cleaned.csv", index=False)
 
-    # # make API requests toget climate data for each district
-    weather_df_2017 = get_climate_data(
-        lat_long_df, "2017-01-01", "2018-01-01", start_batch=start_batch_one    
-    )
-    #save the file
-    weather_df_2017.to_csv(RAW_DATA_DIR / "weather_df_api_2017.csv", index=False)
-    print(f"Saved weather data for 2017 to weather_df_api_2017.csv with {len(weather_df_2017)} records.")
-    #delete the tmp district_weather_daily.csv file if it exists
-    tmp_weather_file = Path("./data/district_weather_daily.csv")
-    if tmp_weather_file.exists():
-        tmp_weather_file.unlink()
+    if start_batch_one != -1:
+        # make API requests toget climate data for each district
+        weather_df_2017 = get_climate_data(
+            lat_long_df, "2016-01-01", "2018-01-01", start_batch=start_batch_one    
+        )
+        #save the file
+        weather_df_2017.to_csv(RAW_DATA_DIR / "weather_df_api_2017.csv", index=False)
+        print(f"Saved weather data for 2017 to weather_df_api_2017.csv with {len(weather_df_2017)} records.")
+        #delete the tmp district_weather_daily.csv file if it exists
+        tmp_weather_file = Path("./data/district_weather_daily.csv")
+        if tmp_weather_file.exists():
+            tmp_weather_file.unlink()
     
-
-    # get past 5 years for ecocrop suitability matching
-    weather_df_2021_2026 = get_climate_data(
-        lat_long_df, "2021-01-01", "2026-01-01", start_batch=start_batch_two)
-    # save the file
-    weather_df_2021_2026.to_csv(RAW_DATA_DIR / "weather_df_api_2021_2026.csv", index=False)
-    print(f"Saved weather data for 2021-2026 to weather_df_api_2021_2026.csv with {len(weather_df_2021_2026)} records.")
-    #delete the tmp district_weather_daily.csv file if it exists
-    tmp_weather_file = Path("./data/district_weather_daily.csv")
-    if tmp_weather_file.exists():
-        tmp_weather_file.unlink()
+    if start_batch_two != -1:
+        # get past 5 years for ecocrop suitability matching
+        weather_df_2021_2026 = get_climate_data(
+            lat_long_df, "2021-01-01", "2026-01-01", start_batch=start_batch_two)
+        # save the file
+        weather_df_2021_2026.to_csv(RAW_DATA_DIR / "weather_df_api_2021_2026.csv", index=False)
+        print(f"Saved weather data for 2021-2026 to weather_df_api_2021_2026.csv with {len(weather_df_2021_2026)} records.")
+        #delete the tmp district_weather_daily.csv file if it exists
+        tmp_weather_file = Path("./data/district_weather_daily.csv")
+        if tmp_weather_file.exists():
+            tmp_weather_file.unlink()
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fetch daily climate data by district.")
@@ -223,7 +224,7 @@ if __name__ == "__main__":
         "--start-batch-one",
         type=int,
         default=1,
-        help="1-based batch number to start from (default: 1) for data from 2017-01-01 to 2018-01-01",
+        help="1-based batch number to start from (default: 1) for data from 2016-01-01 to 2018-01-01",
     )
     parser.add_argument(
         "--start-batch-two",

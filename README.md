@@ -2,8 +2,7 @@
 
 A Streamlit starter application for a master's thesis crop-recommendation
 Decision Support System (DSS) for tropical regions. This project aims to
-cover research gaps by creating a hybrid DSS combining yield prediction, 
-return on investment (ROI) estimatation, and ecological suitability  to provide
+cover research gaps by creating a hybrid DSS combining yield prediction, with price estimatation, and ecological suitability  to provide
 recommendations to farmers for crops to grow on their soil. Furthermore, it is trained on
 Malaysian data to provide a model for tropical climates.
 
@@ -23,7 +22,9 @@ Create and activate a virtual environment:
 
 ### Quickstart: Windows CMD
 
-1. Download the required raw data and required libraries
+1. Download the required raw data (see ./resources/)
+
+2. Creat a virtual env and install required libraries
 
 ```cmd
 python -m venv .venv
@@ -33,13 +34,10 @@ python -m pip install -r requirements.txt
 ```
 
 
-2. Run the scripts to create the models
+2. Run the scripts to process data, and create the model
 
 ```
-python fetch_climate_data.py
-python data_processing.py
-python feature.py
-python train.py
+python main.py
 ```
 
 3. Run the app
@@ -91,7 +89,7 @@ crop_recommendation_dss/
 
 ## Future work
 
-- Retrieve crop production/area (yield) data for more recent years
+- Retrieve crop production/area (yield) data for more recent years, farm-level data, or verifiable data with more information
 - Find + incorporate more price data
 - Incorporate NPK
-- weather forecasting instead of historical data
+- Weather forecasting instead of historical data
