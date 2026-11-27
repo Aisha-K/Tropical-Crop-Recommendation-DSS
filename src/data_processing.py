@@ -65,11 +65,11 @@ def list_crop_values(name: str, df: pd.DataFrame) -> None:
 
 
 
-def get_annual_climate_averages(climate_df: pd.DataFrame) -> pd.DataFrame:
+def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.DataFrame:
     """Aggregate daily climate data to annual averages per district."""
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
 
-    if(climate_df["year"][1]=="2017"):
+    if(index == 3): #2017 data for yield
         annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
             "temperature_2m_max": "mean",
             "temperature_2m_min": "mean",
@@ -306,6 +306,7 @@ def main() -> None:
     #drop rows with low counts
     ecocrop_df_new = ecocrop_df_new[ecocrop_df_new['count'] > 4]
     ecocrop_df_new = ecocrop_df_new.rename(columns={'crop_type':'crop_species'})
+    ecocrop_df_new = remove_rows(ecocrop_df_new)
     dataframes.append(("ecocrop_matched", ecocrop_df_new))
 
     ##----- Climate data
@@ -315,7 +316,7 @@ def main() -> None:
         name, climate_df = dataframes[index]
         dataframes[index] = (
             name,
-            get_annual_climate_averages(climate_df),
+            get_annual_climate_averages(climate_df, index),
         )
 
     ##----- Yield df merging

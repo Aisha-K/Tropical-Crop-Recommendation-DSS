@@ -96,24 +96,9 @@ def test_ecocrop_ranking(ecocrop_df):
     )
 
 def print_crop_specific_results(results, y_train, X_train):
-    # Crop-specific medians calculated from TRAINING data only
-    train_medians = (
-        pd.DataFrame({
-            "crop_species": X_train["crop_species"].to_numpy(),
-            "yield": np.asarray(y_train).ravel()
-        })
-        .groupby("crop_species")["yield"]
-        .median()
-    )
-
-    # Global training median as fallback for unseen crops
-    global_median = np.median(np.asarray(y_train).ravel())
     print(results)
-
-    results["baseline_pred"] = (
-        results["crop_species"]
-        .map(train_medians)
-        .fillna(global_median)
+    results["baseline_pred"] = predict_crop_mean_baseline(
+        X_train, y_train, results[["crop_species", "state"]]
     )
 
     comparison = (
@@ -142,14 +127,40 @@ def print_crop_specific_results(results, y_train, X_train):
     )
 
 def predict_crop_mean_baseline(X_train, y_train, X_test):
-    """Predict test yields from training-fold crop means, with a global-mean fallback."""
-    train_yields = np.asarray(y_train).ravel()
-    crop_means = pd.DataFrame({
-        "crop_species": X_train["crop_species"].to_numpy(),
-        "yield": train_yields,
-    }).groupby("crop_species")["yield"].mean()
-    return X_test["crop_species"].map(crop_means).fillna(train_yields.mean()).to_numpy()
+    """Predict using crop-state means, with crop and global mean fallbacks."""
 
+    train_yields = np.asarray(y_train).ravel()
+
+    train_data = pd.DataFrame({
+        "crop_species": X_train["crop_species"].to_numpy(),
+        "state": X_train["state"].to_numpy(),
+        "yield": train_yields,
+    })
+
+    crop_state_means = train_data.groupby(
+        ["crop_species", "state"], dropna=False
+    )["yield"].mean()
+
+    crop_means = train_data.groupby(
+        "crop_species", dropna=False
+    )["yield"].mean()
+
+    test_keys = pd.MultiIndex.from_frame(
+        X_test[["crop_species", "state"]]
+    )
+
+    predictions = pd.Series(
+        crop_state_means.reindex(test_keys).to_numpy(),
+        index=X_test.index
+    )
+
+    predictions = predictions.fillna(
+        X_test["crop_species"].map(crop_means)
+    )
+
+    predictions = predictions.fillna(train_yields.mean())
+
+    return predictions.to_numpy()
 
 def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     """Train a crop yield prediction model and evaluate its performance."""
@@ -181,6 +192,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     # Actual yields and predictions in original yield units
     results = pd.DataFrame({
         "crop_species": X_test["crop_species"].to_numpy(),
+        "state": X_test["state"].to_numpy(),
         "actual": np.asarray(y_test).ravel(),
         "y_pred": np.asarray(predictions).ravel()
     })
@@ -202,6 +214,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
         "R2": r2,
         "predictions": pd.DataFrame({
             "crop_species": X_test["crop_species"].to_numpy(),
+            "state": X_test["state"].to_numpy(),
             "actual": np.asarray(y_test).ravel(),
             "y_pred": np.asarray(predictions).ravel(),
         }),
@@ -465,7 +478,7 @@ def create_models(preprocessor, cat_features_i):
     )
 
     models = {
-        "Ensemble": ensemble, #0.43
+        #"Ensemble": ensemble, #0.43
         #"Hist Gradient Boosting": hist_gradient_model,
         #"Extra Trees Regressor": extra_trees_model,
         "Linear Regression": linear_model, #0.39
@@ -473,7 +486,7 @@ def create_models(preprocessor, cat_features_i):
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
         #"XGBoost": xgboost_model, #0.36
-        #"LightGBM": lightgbm_model, #0.35
+        "LightGBM": lightgbm_model, #0.35
         "CatBoost": catboost_model #0.4
     }
 
@@ -498,10 +511,10 @@ def main() -> None:
         "nitrogen",
         "clay",
         "total_rainfall", #remove
-        # 'et0_fao_evapotranspiration',
-        # 'sunshine_duration',
-        # 'precipitation_hours',
-        # 'shortwave_radiation_sum'
+        'et0_fao_evapotranspiration',
+        #'sunshine_duration',
+        #'precipitation_hours',
+        #'shortwave_radiation_sum'
     ]
 
     # for col in categorical_features:
