@@ -42,11 +42,14 @@ python main.py
 
 3. Run the app
 
-Run:
+Run with ONE of the following commands:
 
 ```cmd
 streamlit ./streamlit/run app.py
+python -m streamlit run your_script.py
 ```
+
+
 
 ## Theme
 

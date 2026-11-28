@@ -70,16 +70,17 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
 
     if(index == 3): #2017 data for yield
-        annual_averages = climate_df.groupby(["state","district"], as_index=False).agg({
+        annual_averages = climate_df.groupby(["district"], as_index=False).agg({
             "temperature_2m_max": "mean",
             "temperature_2m_min": "mean",
             "temperature_2m_mean": 'mean',
-            "et0_fao_evapotranspiration": "mean",
-            "sunshine_duration": "mean",
-            "precipitation_hours": "mean",
-            "shortwave_radiation_sum": "mean",
+            #"et0_fao_evapotranspiration": "mean",
+            #"sunshine_duration": "mean",
+            #"precipitation_hours": "mean",
+            #"shortwave_radiation_sum": "mean",
             "rain_sum": "sum"
         })
+        annual_averages['year'] = pd.to_datetime(["2017"]*len(annual_averages)).year
     else:
         annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
             "temperature_2m_max": "mean",
@@ -97,19 +98,26 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
     return annual_averages
 
 
-def match_price_data(price_df: pd.DataFrame, crop_type_df: pd.DataFrame) -> pd.DataFrame:
-    matched_price_df = None
+def get_price_data() -> pd.DataFrame:
+    #read the processed price data and appendment file
+    harga_df = pd.read_csv(CLEANED_DATA_DIR / "commodity_prices_2026_annual_average.csv")
+    appendment_df = pd.read_excel(RAW_DATA_DIR / "malaysian_crop_wholesale_prices_researched.xlsx")
+    
+    #reduce shopee prices by 30% (account for retail vs wholesale)
+    appendment_df["price"] = appendment_df[appendment_df["source"] == "shopee"]["price"] * 0.7
 
-    #TODO translate to english and join
+    #only retain necessary columns
+    harga_df = harga_df[['commodity_english', 'annual_average_price']]
+    harga_df['source'] = "FAMA table"
+    harga_df['price'] = harga_df['annual_average_price']
 
-    #join with district yield table
-    # matched_price_df = matched_price_df.merge(
-    #     crop_type_df,
-    #     on=["district", "crop_type"],
-    #     how="full",
-    #     sort=False,
-    #     validate="many_to_one",
-    # )
+    #get rid of duplicates in harga table
+    #TODO
+
+    appendment_df = appendment_df[['commodity_english', 'price', 'source']]
+
+    #attatch dfs together
+    matched_price_df = pd.concat([harga_df, appendment_df], ignore_index=True)
 
     return matched_price_df
 
@@ -294,10 +302,10 @@ def main() -> None:
     )
     dataframes.append(("Crop types", crop_type_counts))
 
-    ##----- Price data #TODO
-    #matched_price_df = match_price_data(dataframes[3][1], crop_type_counts)
-    #summarize_dataset("Matched price data", matched_price_df)
-    #dataframes.append(("matched_price", matched_price_df))
+    ##----- Price data
+    matched_price_df = get_price_data()
+    summarize_dataset("Price data", matched_price_df)
+    dataframes.append(("price", matched_price_df))
 
 
     ##----- Ecocrop data
@@ -325,6 +333,7 @@ def main() -> None:
 
     # join 2017 data to yield dataset
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
+    
     yield_with_climate_df = new_yield_df.merge(
         dataframes[3][1],
         on=["district", "year"],
