@@ -102,17 +102,14 @@ def get_price_data() -> pd.DataFrame:
     #read the processed price data and appendment file
     harga_df = pd.read_csv(CLEANED_DATA_DIR / "commodity_prices_2026_annual_average.csv")
     appendment_df = pd.read_excel(RAW_DATA_DIR / "malaysian_crop_wholesale_prices_researched.xlsx")
-    
-    #reduce shopee prices by 30% (account for retail vs wholesale)
-    appendment_df["price"] = appendment_df[appendment_df["source"] == "shopee"]["price"] * 0.7
 
+    #reduce shopee prices by 30% (account for retail vs wholesale)
+    appendment_df.loc[appendment_df["source"] == "shopee", "price"] *= 0.7
+    
     #only retain necessary columns
     harga_df = harga_df[['commodity_english', 'annual_average_price']]
     harga_df['source'] = "FAMA table"
     harga_df['price'] = harga_df['annual_average_price']
-
-    #get rid of duplicates in harga table
-    #TODO
 
     appendment_df = appendment_df[['commodity_english', 'price', 'source']]
 

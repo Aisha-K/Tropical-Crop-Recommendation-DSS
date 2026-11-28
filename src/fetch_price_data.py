@@ -14,6 +14,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_PRICE_PATH = PROJECT_ROOT / "data" / "raw" / "DATA HARGA KOMODITI PILIHAN.xls"
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
+CROP_TYPES_PATH = PROCESSED_DATA_DIR / "Crop types_cleaned.csv"
 OUTPUT_PATH = PROCESSED_DATA_DIR / "commodity_prices_2026_annual_average.csv"
 
 PRODUCE_TRANSLATIONS = {
@@ -82,6 +83,81 @@ PRODUCE_TRANSLATIONS = {
     "limau lemon": "lemon",
     "markisa": "passion fruit",
 }
+
+# Aliases map the Malay produce labels in the FAMA workbook to the English
+# crop_type keys in data/processed/Crop types_cleaned.csv.
+CROP_TYPE_ALIASES = {
+    "areca_nut": ("pinang", "areca nut", "betel nut"),
+    "asam_gelugor": ("asam gelugor", "asam keping"),
+    "banana": ("pisang",),
+    "betel_vine": ("daun sirih", "betel leaf", "betel vine"),
+    "calamondin_lime": ("limau kasturi", "calamansi", "calamondin"),
+    "cassava": ("ubi kayu", "cassava"),
+    "cekur": ("cekur", "fingerroot"),
+    "cempedak": ("cempedak",),
+    "ciku": ("ciku", "sapodilla"),
+    "coconut": ("kelapa", "coconut"),
+    "coffee": ("coffee", "kopi"),
+    "curry_tree": ("daun kari", "curry leaf", "curry leaves"),
+    "dokong": ("dokong",),
+    "dragon_fruit": ("buah naga", "dragon fruit", "pitaya"),
+    "duku": ("duku",),
+    "durian": ("durian",),
+    "fragrant_lemon_grass": ("serai wangi", "fragrant lemongrass"),
+    "ginger": ("halia", "ginger"),
+    "greater_galangal": ("lengkuas", "greater galangal", "galangal"),
+    "guava": ("jambu batu", "guava"),
+    "jackfruit": ("nangka", "jackfruit"),
+    "jering": ("jering",),
+    "kaffir_lime": ("limau purut", "kaffir lime", "makrut lime"),
+    "langsat": ("langsat", "lanzones"),
+    "lemon_grass": ("serai", "lemongrass", "lemon grass"),
+    "lime": ("limau nipis", "lime"),
+    "mango": ("mangga", "mango"),
+    "mangosteen": ("manggis", "mangosteen"),
+    "misai_kucing": ("misai kucing", "cat's whiskers", "cats whiskers"),
+    "pandan": ("pandan",),
+    "papaya": ("betik", "papaya", "pawpaw"),
+    "pegaga": ("pegaga", "gotu kola"),
+    "petai": ("petai", "stink bean"),
+    "pineapple": ("nanas", "pineapple"),
+    "pink_cone_ginger": ("bunga kantan", "torch ginger"),
+    "pomelo": ("limau bali", "pomelo", "pummelo", "pamelo"),
+    "pulasan": ("pulasan",),
+    "rambutan": ("rambutan",),
+    "roselle": ("roselle", "asam susur"),
+    "sago": ("sagu", "sago"),
+    "salak": ("salak", "snake fruit"),
+    "starfruit": ("belimbing", "starfruit", "carambola"),
+    "sweet_corn": ("jagung manis", "sweet corn", "sweetcorn"),
+    "sweet_orange": ("limau oren", "sweet orange", "orange"),
+    "sweet_potato": ("keledek", "sweet potato"),
+    "turmeric": ("kunyit", "turmeric"),
+    "water_celery": ("pegaga air", "water celery"),
+    "watermelon": ("tembikai", "watermelon"),
+    "yam": ("keladi", "yam", "taro"),
+    "yellow_sugar_cane": ("tebu", "sugar cane", "sugarcane"),
+}
+
+
+def normalize_crop_name(value: object) -> str:
+    """Normalize English, Malay, and underscore-separated crop names."""
+    return re.sub(r"[^a-z0-9]+", " ", str(value).casefold()).strip()
+
+
+def map_commodity_to_crop_type(commodity: object, crop_types: set[str]) -> str | None:
+    """Translate a FAMA commodity label and match it to a cleaned crop_type."""
+    normalized = normalize_crop_name(commodity)
+    aliases = []
+    for crop_type in crop_types:
+        aliases.append((normalize_crop_name(crop_type), crop_type))
+    for crop_type, names in CROP_TYPE_ALIASES.items():
+        if crop_type in crop_types:
+            aliases.extend((normalize_crop_name(name), crop_type) for name in names)
+    for alias, crop_type in sorted(aliases, key=lambda pair: len(pair[0]), reverse=True):
+        if alias and re.search(rf"\b{re.escape(alias)}\b", normalized):
+            return crop_type
+    return None
 
 
 def load_2026_sheets(workbook_path: Path) -> dict[str, pd.DataFrame]:
@@ -190,30 +266,72 @@ def build_2026_price_dataframe(workbook_path: Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def translate_produce_names(price_data: pd.DataFrame) -> pd.DataFrame:
-    """Add English produce names while retaining each original Malay name."""
+def load_crop_types(crop_types_path: Path) -> set[str]:
+    """Load canonical crop_type values from the cleaned crop count file."""
+    crop_type_df = pd.read_csv(crop_types_path)
+    if "crop_type" not in crop_type_df.columns:
+        raise ValueError(f"Expected a 'crop_type' column in {crop_types_path}")
+    return set(crop_type_df["crop_type"].dropna().astype(str).str.strip())
+
+
+def translate_produce_names(
+    price_data: pd.DataFrame, crop_types: set[str]
+) -> pd.DataFrame:
+    """Translate workbook produce labels and match them to cleaned crop types."""
     translated = price_data.copy()
-    translated["commodity_english"] = (
-        translated["commodity"].str.strip().str.casefold().map(PRODUCE_TRANSLATIONS)
+    translated["commodity_english"] = translated["commodity"].map(
+        lambda value: PRODUCE_TRANSLATIONS.get(normalize_crop_name(value))
     )
     translated["commodity_english"] = translated["commodity_english"].fillna(
         translated["commodity"]
     )
+    translated["crop_type"] = translated["commodity"].map(
+        lambda value: map_commodity_to_crop_type(value, crop_types)
+    )
+    translated.loc[translated["crop_type"].notna(), "commodity_english"] = translated.loc[
+        translated["crop_type"].notna(), "crop_type"
+    ].str.replace("_", " ", regex=False)
     return translated
 
 
+def filter_price_data_to_crop_types(
+    price_data: pd.DataFrame, crop_types: set[str]
+) -> pd.DataFrame:
+    """Keep matching crop types with prices reported per kilogram only."""
+    kg_prices = price_data[
+        price_data["crop_type"].isin(crop_types)
+        & price_data["unit"].astype(str).str.strip().str.casefold().eq("kg")
+    ].copy()
+    kg_prices["unit"] = "KG"
+    return kg_prices
+
+
 def calculate_annual_average(price_data: pd.DataFrame) -> pd.DataFrame:
-    """Calculate the average of all available monthly prices per produce."""
-    return (
-        price_data.groupby(
-            ["category", "commodity_english", "unit"], as_index=False, dropna=False
-        )
+    """Average duplicate crop prices per month, then average across months."""
+    monthly_averages = (
+        price_data.groupby(["crop_type", "unit", "month"], as_index=False)
         .agg(
-            annual_average_price=("price", "mean"),
-            months_included=("month", "nunique"),
-            source_names=("commodity", lambda names: "; ".join(sorted(names.unique()))),
+            monthly_average_price=("price", "mean"),
         )
-        .sort_values(["category", "commodity_english"])
+    )
+    annual_averages = (
+        monthly_averages.groupby(["crop_type", "unit"], as_index=False)
+        .agg(
+            annual_average_price=("monthly_average_price", "mean"),
+            months_included=("month", "nunique"),
+        )
+    )
+    source_details = (
+        price_data.groupby(["crop_type", "unit"], as_index=False)
+        .agg(
+            source_names=("commodity", lambda names: "; ".join(sorted(names.unique()))),
+            categories=("category", lambda categories: "; ".join(sorted(categories.unique()))),
+        )
+    )
+    return (
+        annual_averages.merge(source_details, on=["crop_type", "unit"], how="left")
+        .assign(commodity_english=lambda frame: frame["crop_type"].str.replace("_", " ", regex=False))
+        .sort_values("crop_type")
         .reset_index(drop=True)
     )
 
@@ -225,9 +343,11 @@ def save_price_dataframe(price_data: pd.DataFrame, output_path: Path) -> None:
 
 
 def main() -> None:
+    crop_types = load_crop_types(CROP_TYPES_PATH)
     monthly_prices = build_2026_price_dataframe(RAW_PRICE_PATH)
-    translated_prices = translate_produce_names(monthly_prices)
-    annual_averages = calculate_annual_average(translated_prices)
+    translated_prices = translate_produce_names(monthly_prices, crop_types)
+    matching_prices = filter_price_data_to_crop_types(translated_prices, crop_types)
+    annual_averages = calculate_annual_average(matching_prices)
     save_price_dataframe(annual_averages, OUTPUT_PATH)
     print(f"Saved {len(annual_averages):,} annual average prices to {OUTPUT_PATH}")
     print(annual_averages.head().to_string(index=False))
