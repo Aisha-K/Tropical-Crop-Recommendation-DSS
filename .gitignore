@@ -1,6 +1,12 @@
 data/*
 !data/.gitkeep
-!/data/raw/ecocrop_missing_requirements.xlsx
+
+!data/raw/
+data/raw/*
+!data/raw/ecocrop_missing_requirements.xlsx
+!data/raw/malaysian_crop_wholesale_prices_researched.xlsx
+
+
 /.venv
 models
 !models/.gitkeep

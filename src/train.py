@@ -471,23 +471,23 @@ def create_models(preprocessor, cat_features_i):
         estimators=[
             ("catboost_e", catboost_model_for_ensemble),
             ("linear", linear_model),
-            ("lightgbm", lightgbm_model)
+            #("xgboost", xgboost_model),
         ],
-        weights=[1, 1, 1],
+        weights=[1, 1],
         n_jobs=-1
     )
 
     models = {
-        #"Ensemble": ensemble, #0.43
+        "Ensemble": ensemble, #0.43
         #"Hist Gradient Boosting": hist_gradient_model,
         #"Extra Trees Regressor": extra_trees_model,
-        "Linear Regression": linear_model, #0.39
+        #"Linear Regression": linear_model, #0.39
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
         #"XGBoost": xgboost_model, #0.36
-        "LightGBM": lightgbm_model, #0.35
-        "CatBoost": catboost_model #0.4
+        #"LightGBM": lightgbm_model, #0.35
+        #"CatBoost": catboost_model #0.4
     }
 
     return models
@@ -511,7 +511,7 @@ def main() -> None:
         "nitrogen",
         "clay",
         "total_rainfall", #remove
-        'et0_fao_evapotranspiration',
+        # 'et0_fao_evapotranspiration',
         #'sunshine_duration',
         #'precipitation_hours',
         #'shortwave_radiation_sum'
@@ -639,8 +639,11 @@ def main() -> None:
 
         results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
 
-        #final model
-        #joblib.dump(model, MODEL_DATA_DIR / f"{name}.pkl")
+    
+    #final model
+    model = models_list["Ensemble"]
+    model = model.fit(X, y)
+    joblib.dump(model, MODEL_DATA_DIR / f"{name}_final.pkl")
 
     # save results
     output_path = output_path = MODEL_DATA_DIR / f"results.csv"

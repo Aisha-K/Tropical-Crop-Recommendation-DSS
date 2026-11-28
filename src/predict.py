@@ -1,4 +1,25 @@
 from ecocrop_rules import rank_crops
+from pathlib import Path
+import joblib
+import pandas as pd
+import streamlit as st
+
+MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "Ensemble_final.pkl"
+SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
+PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
+
+@st.cache_resource
+def load_yield_model():
+    return joblib.load(MODEL_PATH)
+
+
+@st.cache_resource
+def load_eco_suitability_data():
+    return pd.read_csv(SUITABILITY_DF_PATH)
+
+@st.cache_resource
+def load_price_data():
+    return pd.read_csv(PRICE_DF_PATH)
 
 #flow
 
@@ -18,18 +39,31 @@ def get_weather_data(location):
     return None
 
 #soil ph, fertility, and salinity should be given by farmer
-def get_ranked_suitability(location, soil_ph, fertility, salinity):
-    rank_results = rank_crops()
+def get_ranked_suitability(features: dict):
+    df = load_eco_suitability_data()
+    #TODO if feature = None
+    rank_results = rank_crops(df, features)
+    return rank_results
 
 
-def predict_yield(crops, weather_data, geo_data):
-    #TODO: Implement a function to predict crop yield based on the provided data.
+def predict_yield(features: pd.DataFrame) -> pd.DataFrame:
+    #A function to predict crop yield based on the provided data.
     # uses the ensemble model
-    return None
+    #TODO requires the following features
+
+    model = load_yield_model()
+
+    predictions = model.predict(features).clip(min=0)
+
+    results = features[["crop_species"]].copy()
+    results["predicted_yield"] = predictions
+    return results
 
 
-def get_prices(crop):
+def get_yield_prices(yield_df: pd.DataFrame):
+
     return None
+
 
 def combined_dss():
     #TODO: Implement a combined decision support system that 
