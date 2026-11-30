@@ -597,6 +597,7 @@ def main() -> None:
 
     results_df = pd.DataFrame(columns=["Model", "MAE", "RMSE", "R2"])
     cv_folds = list(kf.split(X))
+    feature_importance_results = []
     # Compute the baseline once for each fold and reuse it for every AI model.
     fold_baseline_predictions = []
     
@@ -642,6 +643,8 @@ def main() -> None:
                 .mean()
                 .sort_values("importance", ascending=False)
             )
+            mean_feature_importance.insert(0, "model", name)
+            feature_importance_results.append(mean_feature_importance)
             print(f"Mean feature importance across 5 folds for {name}:")
             print(mean_feature_importance.to_string(index=False))
 
@@ -688,17 +691,23 @@ def main() -> None:
 
         results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
 
-    
-    #final model
-    model = models_list["Ensemble"]
-    model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"{name}_final.pkl")
 
     # save results
     output_path = output_path = MODEL_DATA_DIR / f"results.csv"
     results_df.to_csv(output_path, index=False)
 
+    if feature_importance_results:
+        feature_importance_df = pd.concat(
+            feature_importance_results, ignore_index=True
+        )
+        feature_importance_df["importance"] = feature_importance_df["importance"].round(2)
+        feature_importance_path = MODEL_DATA_DIR / "feature_importance.xlsx"
+        feature_importance_df.to_excel(feature_importance_path, index=False)
 
+    #save final model
+    model = models_list["Ensemble"]
+    model = model.fit(X, y)
+    joblib.dump(model, MODEL_DATA_DIR / f"{name}_final.pkl")
 
 if __name__ == "__main__":
     main()
