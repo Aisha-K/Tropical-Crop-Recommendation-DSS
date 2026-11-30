@@ -16,7 +16,7 @@ from sklearn.svm import SVR
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.pipeline import make_pipeline
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, Ridge, ElasticNet
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.ensemble import RandomForestRegressor, VotingRegressor , AdaBoostRegressor, GradientBoostingRegressor, ExtraTreesRegressor, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
@@ -127,37 +127,35 @@ def print_crop_specific_results(results, y_train, X_train):
     )
 
 def predict_crop_mean_baseline(X_train, y_train, X_test):
-    """Predict using crop-state means, with crop and global mean fallbacks."""
+    """Predict using crop-state means when state is available, else crop means."""
 
     train_yields = np.asarray(y_train).ravel()
 
+    has_state = "state" in X_train.columns and "state" in X_test.columns
     train_data = pd.DataFrame({
         "crop_species": X_train["crop_species"].to_numpy(),
-        "state": X_train["state"].to_numpy(),
         "yield": train_yields,
     })
-
-    crop_state_means = train_data.groupby(
-        ["crop_species", "state"], dropna=False
-    )["yield"].mean()
-
     crop_means = train_data.groupby(
         "crop_species", dropna=False
     )["yield"].mean()
 
-    test_keys = pd.MultiIndex.from_frame(
-        X_test[["crop_species", "state"]]
-    )
+    if has_state:
+        train_data["state"] = X_train["state"].to_numpy()
+        crop_state_means = train_data.groupby(
+            ["crop_species", "state"], dropna=False
+        )["yield"].mean()
+        test_keys = pd.MultiIndex.from_frame(
+            X_test[["crop_species", "state"]]
+        )
+        predictions = pd.Series(
+            crop_state_means.reindex(test_keys).to_numpy(),
+            index=X_test.index
+        )
+    else:
+        predictions = X_test["crop_species"].map(crop_means).astype(float)
 
-    predictions = pd.Series(
-        crop_state_means.reindex(test_keys).to_numpy(),
-        index=X_test.index
-    )
-
-    predictions = predictions.fillna(
-        X_test["crop_species"].map(crop_means)
-    )
-
+    predictions = predictions.fillna(X_test["crop_species"].map(crop_means))
     predictions = predictions.fillna(train_yields.mean())
 
     return predictions.to_numpy()
@@ -167,7 +165,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     
     # Train model
     if isinstance(model, CatBoostRegressor):
-        model.fit(X_train, y_train, cat_features=["crop_species", "state","crop_type", "district"])
+        model.fit(X_train, y_train, cat_features=["crop_species", "crop_type"])
     else:
         model.fit(X_train, y_train)
 
@@ -181,21 +179,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     "predicted": predictions
     })
 
-    # errors["absolute_error"] = (
-    #     errors["actual"] - errors["predicted"]
-    # ).abs()
 
-    # print(errors["actual"].describe())
-    # print(errors.nlargest(10, "absolute_error"))
-
-
-    # Actual yields and predictions in original yield units
-    results = pd.DataFrame({
-        "crop_species": X_test["crop_species"].to_numpy(),
-        "state": X_test["state"].to_numpy(),
-        "actual": np.asarray(y_test).ravel(),
-        "y_pred": np.asarray(predictions).ravel()
-    })
 
     # Print results
     #print_crop_specific_results(results, y_train, X_train)
@@ -212,7 +196,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
         "R2": r2,
         "predictions": pd.DataFrame({
             "crop_species": X_test["crop_species"].to_numpy(),
-            "state": X_test["state"].to_numpy(),
+            #"state": X_test["state"].to_numpy(),
             "actual": np.asarray(y_test).ravel(),
             "y_pred": np.asarray(predictions).ravel(),
         }),
@@ -343,6 +327,22 @@ def create_models(preprocessor, cat_features_i):
         LinearRegression()
     )
 
+    ridge_model = Pipeline([
+        ('preprocessor', preprocessor),
+        ('model', Ridge(
+            alpha=1.0
+        ))
+    ])
+
+    elastic_model = Pipeline([
+        ('preprocessor', preprocessor),
+        ('model', ElasticNet(
+            alpha=0.1,
+            l1_ratio=0.5,
+            max_iter=10000
+        ))
+    ])
+
     # 2. Decision Tree
     decision_tree_model = TransformedTargetRegressor(
         regressor=Pipeline([
@@ -367,8 +367,8 @@ def create_models(preprocessor, cat_features_i):
                 min_samples_leaf=3
             ))
         ]),
-        func=np.log1p,
-        inverse_func=np.expm1
+        # func=np.log1p,
+        # inverse_func=np.expm1
     )
 
     # 4. Gradient Boosting
@@ -382,8 +382,8 @@ def create_models(preprocessor, cat_features_i):
             random_state=42
         ))
         ]),
-        func=np.log1p,
-        inverse_func=np.expm1
+        # func=np.log1p,
+        # inverse_func=np.expm1
     )
 
     # 5. XGBoost
@@ -399,8 +399,8 @@ def create_models(preprocessor, cat_features_i):
             n_jobs=-1
         ))
         ]),
-        func=np.log1p,
-        inverse_func=np.expm1
+        # func=np.log1p,
+        # inverse_func=np.expm1
     )
 
     # xgboost_model =  XGBRegressor(
@@ -459,15 +459,17 @@ def create_models(preprocessor, cat_features_i):
         ('model', LGBMRegressor(
             n_estimators=300,
             learning_rate=0.05,
-            max_depth=5,
+            max_depth=6,
+            num_leaves = 31, 
+            min_child_sample = 10,
             objective="regression",
             random_state=42,
             n_jobs=-1,
             verbosity=-1
         ))
         ]),
-        func=np.log1p,
-        inverse_func=np.expm1
+        # func=np.log1p,
+        # inverse_func=np.expm1
     )
 
     extra_trees_model = TransformedTargetRegressor(
@@ -481,29 +483,15 @@ def create_models(preprocessor, cat_features_i):
                 n_jobs=-1
             ))
         ]),
-        func=np.log1p,
-        inverse_func=np.expm1
+        # func=np.log1p,
+        # inverse_func=np.expm1
     )
 
-    hist_gradient_model = TransformedTargetRegressor(
-        regressor=Pipeline([
-            ('preprocessor', preprocessor),
-            ('model', HistGradientBoostingRegressor(
-                max_iter=300,
-                learning_rate=0.05,
-                max_leaf_nodes=15,
-                l2_regularization=1.0,
-                random_state=42
-            ))
-        ]),
-        func=np.log1p,
-        inverse_func=np.expm1
-    )
 
     ensemble = VotingRegressor(
         estimators=[
             ("catboost_e", catboost_model_for_ensemble),
-            ("linear", linear_model),
+            #("linear", linear_model),
             ("LightGBM", lightgbm_model),
         ],
         weights=[1, 1],
@@ -512,14 +500,15 @@ def create_models(preprocessor, cat_features_i):
 
     models = {
         #"Ensemble": ensemble, #0.43
-        #"Hist Gradient Boosting": hist_gradient_model,
-        #"Extra Trees Regressor": extra_trees_model,
         "Linear Regression": linear_model, #0.39
+        "Ridge Reression": ridge_model,
+        "Elastic Regression": elastic_model,
+        #"Extra Trees Regressor": extra_trees_model,
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        "XGBoost": xgboost_model, #0.35
-        "LightGBM": lightgbm_model, #0.35
+        "XGBoost": xgboost_model, #0.37
+        "LightGBM": lightgbm_model, #0.39, no geo vars
         "CatBoost": catboost_model #0.4
     }
 
@@ -530,20 +519,20 @@ def main() -> None:
     X, y = load_yield_data_features()
 
     # optional feature processing (dependant on model)
-    categorical_features = [ "crop_species","state", "crop_type", "district"]
+    categorical_features = [ "crop_species", "crop_type"]
     numerical_features = [
         'temperature_range',
         'avg_temp_max',
         'avg_temp_min',
         "diff_from_maxtmp",
         "diff_from_mintmp",
-        "ph_diff", #remove
+        "ph_diff", 
         "pH",
         "soc",
         "cec",
         "nitrogen",
         "clay",
-        "total_rainfall", #remove
+        "total_rainfall",
         # 'et0_fao_evapotranspiration',
         #'sunshine_duration',
         #'precipitation_hours',
@@ -577,13 +566,6 @@ def main() -> None:
         ("numerical", numerical_pipeline, numerical_features),
     ])
 
-    #for hist_gradient model
-    #preprocessor_sparse = ColumnTransformer(
-    # transformers=[
-    #     ("cat", OneHotEncoder(handle_unknown="ignore"), categorical_features),
-    #     ("num", StandardScaler(), numerical_features)
-    # ],
-    # sparse_threshold=0)
 
     cat_feature_indices = [
         X.columns.get_loc(col)
@@ -704,7 +686,7 @@ def main() -> None:
         feature_importance_path = MODEL_DATA_DIR / "feature_importance.xlsx"
         feature_importance_df.to_excel(feature_importance_path, index=False)
 
-    #save final model
+    #save final models
     model = models_list["Ensemble"]
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"{name}_final.pkl")
