@@ -17,7 +17,7 @@ DATA_FILES = {
     "district_crop_area": (RAW_DATA_DIR / "crops_district_area.csv", "planted_area"),
     "district_crop_production": (RAW_DATA_DIR / "crops_district_production.csv", "production"),
     "weather_df_api_2017": (RAW_DATA_DIR / "weather_df_api_2017.csv", None),
-    "weather_df_api_2021_2026": (RAW_DATA_DIR / "weather_df_api_2021_2026.csv", None),
+    "weather_df_api_2027": (RAW_DATA_DIR / "weather_df_api_2027.csv", None),
     "soil_district_data": (RAW_DATA_DIR / "soil_data.csv", None)
 }
 
@@ -85,6 +85,7 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
         annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
             "temperature_2m_max": "mean",
             "temperature_2m_min": "mean",
+            "temperature_2m_mean": 'mean',
             "rain_sum": "sum"
         })
 

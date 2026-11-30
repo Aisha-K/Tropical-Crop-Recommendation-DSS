@@ -36,7 +36,13 @@ def get_lat_long_per_district(district_map: geoJSON) -> pd.DataFrame:
     return pd.DataFrame(district_data)
 
 
-def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, start_batch: int = 1) -> pd.DataFrame:
+def get_climate_data(
+    district_df: pd.DataFrame,
+    start_date: str,
+    end_date: str,
+    start_batch: int = 1,
+    climate_models: list[str] | None = None,
+) -> pd.DataFrame:
     """Make API calls and process climate data and return a 
     cleaned DataFrame with annual averages per district."""
 
@@ -45,7 +51,11 @@ def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, s
     retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
     openmeteo = openmeteo_requests.Client(session=retry_session)
 
-    url = "https://archive-api.open-meteo.com/v1/archive"
+    url = (
+        "https://climate-api.open-meteo.com/v1/climate"
+        if climate_models
+        else "https://archive-api.open-meteo.com/v1/archive"
+    )
 
     all_weather_data = []
     failed_batches = []
@@ -70,67 +80,83 @@ def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, s
 
         batch_number = batch_start // batch_size + 1
 
-        params = {
-            "latitude": batch["latitude"].astype(float).tolist(),
-            "longitude": batch["longitude"].astype(float).tolist(),
-            "start_date": start_date,
-            "end_date": end_date,
-            "daily": [
-                "temperature_2m_mean",
-                "temperature_2m_max",
-                "temperature_2m_min",
-                "precipitation_sum",
+        daily_variables = [
+            "temperature_2m_mean",
+            "temperature_2m_max",
+            "temperature_2m_min",
+            "precipitation_sum",
+        ]
+        if not climate_models:
+            daily_variables.extend([
                 "et0_fao_evapotranspiration",
                 "sunshine_duration",
                 "precipitation_hours",
                 "shortwave_radiation_sum",
-            ],
-            "timezone": "Asia/Kuala_Lumpur"
+            ])
+
+        params = {
+            "start_date": start_date,
+            "end_date": end_date,
+            "daily": daily_variables,
         }
+        if climate_models:
+            params["models"] = climate_models
+        else:
+            params["timezone"] = "Asia/Kuala_Lumpur"
+            params["latitude"] = batch["latitude"].astype(float).tolist()
+            params["longitude"] = batch["longitude"].astype(float).tolist()
 
         batch_weather_data = []
         try:
-            # Make one API request for the batch
-            responses = openmeteo.weather_api(url, params=params)
+            # Climate API returns one response per requested model. Request
+            # each district separately so responses remain tied to that district.
+            if climate_models:
+                district_responses = []
+                for _, row in batch.iterrows():
+                    district_params = {
+                        **params,
+                        "latitude": float(row["latitude"]),
+                        "longitude": float(row["longitude"]),
+                    }
+                    district_responses.append((
+                        row,
+                        list(zip(
+                            climate_models,
+                            openmeteo.weather_api(url, params=district_params),
+                        )),
+                    ))
+            else:
+                responses = openmeteo.weather_api(url, params=params)
+                district_responses = [
+                    (row, [(None, response)])
+                    for ((_, row), response) in zip(batch.iterrows(), responses)
+                ]
 
-            # Process each district's response
-            for (_, row), response in zip(
-                batch.iterrows(), responses
-            ):
-                daily = response.Daily()
+            for row, responses in district_responses:
+                for model_name, response in responses:
+                    daily = response.Daily()
+                    dates = pd.date_range(
+                        start=pd.to_datetime(daily.Time(), unit="s", utc=True),
+                        end=pd.to_datetime(daily.TimeEnd(), unit="s", utc=True),
+                        freq=pd.Timedelta(seconds=daily.Interval()),
+                        inclusive="left",
+                    )
+                    if not climate_models:
+                        dates = dates.tz_convert("Asia/Kuala_Lumpur")
 
-                # Generate dates in Malaysian local time
-                dates = pd.date_range(
-                    start=pd.to_datetime(
-                        daily.Time(), unit="s", utc=True
-                    ),
-                    end=pd.to_datetime(
-                        daily.TimeEnd(), unit="s", utc=True
-                    ),
-                    freq=pd.Timedelta(
-                        seconds=daily.Interval()
-                    ),
-                    inclusive="left"
-                ).tz_convert("Asia/Kuala_Lumpur").date
-
-                # Create dataframe for this district
-                daily_dataframe = pd.DataFrame({
-                    "district": row["district"],
-                    "latitude": float(row["latitude"]),
-                    "longitude": float(row["longitude"]),
-                    "date": dates,
-                    "temperature_2m_mean": daily.Variables(0).ValuesAsNumpy(),
-                    "temperature_2m_max": daily.Variables(1).ValuesAsNumpy(),
-                    "temperature_2m_min": daily.Variables(2).ValuesAsNumpy(),
-                    "rain_sum": daily.Variables(3).ValuesAsNumpy(),
-                    #"et0_fao_evapotranspiration": daily.Variables(4).ValuesAsNumpy(),
-                    #"sunshine_duration": daily.Variables(5).ValuesAsNumpy(),
-                    #"precipitation_hours": daily.Variables(6).ValuesAsNumpy(),
-                    #"shortwave_radiation_sum": daily.Variables(7).ValuesAsNumpy(),
-                })
-
-                all_weather_data.append(daily_dataframe)
-                batch_weather_data.append(daily_dataframe)
+                    daily_dataframe = pd.DataFrame({
+                        "district": row["district"],
+                        "latitude": float(row["latitude"]),
+                        "longitude": float(row["longitude"]),
+                        "date": dates.date,
+                        "temperature_2m_mean": daily.Variables(0).ValuesAsNumpy(),
+                        "temperature_2m_max": daily.Variables(1).ValuesAsNumpy(),
+                        "temperature_2m_min": daily.Variables(2).ValuesAsNumpy(),
+                        "rain_sum": daily.Variables(3).ValuesAsNumpy(),
+                    })
+                    if climate_models:
+                        daily_dataframe["model"] = model_name
+                    batch_weather_data.append(daily_dataframe)
 
             print(
                 f"Completed batch {batch_number}/{total_batches}"
@@ -149,6 +175,19 @@ def get_climate_data(district_df: pd.DataFrame, start_date: str,end_date: str, s
         # Append this batch's results so a resumed run preserves prior data.
         if batch_weather_data:
             batch_weather_df = pd.concat(batch_weather_data, ignore_index=True)
+            if climate_models:
+                # Preserve the downstream one-row-per-district/day schema by
+                # averaging each requested climate model's daily values.
+                batch_weather_df = batch_weather_df.groupby(
+                    ["district", "latitude", "longitude", "date"],
+                    as_index=False,
+                ).agg({
+                    "temperature_2m_mean": "mean",
+                    "temperature_2m_max": "mean",
+                    "temperature_2m_min": "mean",
+                    "rain_sum": "mean",
+                })
+            all_weather_data.append(batch_weather_df)
             output_file = Path("./data/district_weather_daily.csv")
             batch_weather_df.to_csv(
                 output_file,
@@ -207,12 +246,25 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
             tmp_weather_file.unlink()
     
     if start_batch_two != -1:
-        # get past 5 years for ecocrop suitability matching
-        weather_df_2021_2026 = get_climate_data(
-            lat_long_df, "2021-01-01", "2026-01-01", start_batch=start_batch_two)
+        # Fetch climate model data for each district for 2027.
+        weather_df_2027 = get_climate_data(
+            lat_long_df,
+            "2027-01-01",
+            "2028-01-01",
+            start_batch=start_batch_two,
+            climate_models=[
+                "CMCC_CM2_VHR4",
+                "FGOALS_f3_H",
+                "HiRAM_SIT_HR",
+                "MRI_AGCM3_2_S",
+                "EC_Earth3P_HR",
+                "MPI_ESM1_2_XR",
+                "NICAM16_8S",
+            ],
+        )
         # save the file
-        weather_df_2021_2026.to_csv(RAW_DATA_DIR / "weather_df_api_2021_2026.csv", index=False)
-        print(f"Saved weather data for 2021-2026 to weather_df_api_2021_2026.csv with {len(weather_df_2021_2026)} records.")
+        weather_df_2027.to_csv(RAW_DATA_DIR / "weather_df_api_2027.csv", index=False)
+        print(f"Saved climate forecast for 2027 to weather_df_api_2027.csv with {len(weather_df_2027)} records.")
         #delete the tmp district_weather_daily.csv file if it exists
         tmp_weather_file = Path("./data/district_weather_daily.csv")
         if tmp_weather_file.exists():
@@ -230,7 +282,7 @@ if __name__ == "__main__":
         "--start-batch-two",
         type=int,
         default=1,
-        help="1-based batch number to start from (default: 1) for data from 2021-01-01 to 2026-01-01",
+        help="1-based batch number to start from (default: 1) for data from 2027-01-01 to 2028-01-01",
     )
     args = parser.parse_args()
     main(start_batch_one=args.start_batch_one, start_batch_two=args.start_batch_two)
