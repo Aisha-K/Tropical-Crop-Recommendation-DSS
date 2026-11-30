@@ -199,8 +199,6 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
 
     # Print results
     #print_crop_specific_results(results, y_train, X_train)
-    evaluate_feature_importance(model, X_train.columns)
-
     # Evaluate model
     mae = mean_absolute_error(y_test, predictions)
     rmse = mean_squared_error(y_test, predictions) ** 0.5
@@ -261,6 +259,14 @@ def evaluate_feature_importance(model, feature_names=None):
     else:
         estimator = fitted_model
 
+    # Models such as CatBoost are fitted directly on the original columns and
+    # retain those names on the estimator. Fall back to the supplied inputs
+    # only when the estimator does not expose names itself.
+    if feature_names is None:
+        feature_names = getattr(estimator, "feature_names_", None)
+    if feature_names is None and hasattr(estimator, "n_features_in_"):
+        feature_names = [f"feature_{i}" for i in range(estimator.n_features_in_)]
+
     # Tree-based models
     if hasattr(estimator, "feature_importances_"):
         importances = estimator.feature_importances_
@@ -270,8 +276,8 @@ def evaluate_feature_importance(model, feature_names=None):
             "importance": importances
         }).sort_values("importance", ascending=False)
 
-        print("Feature Importance:")
-        print(importance_df)
+        # print("Feature Importance:")
+        # print(importance_df)
 
     # Linear models
     elif hasattr(estimator, "coef_"):
@@ -285,13 +291,40 @@ def evaluate_feature_importance(model, feature_names=None):
             "absolute_coefficient",
             ascending=False
         )
+        # Use absolute coefficient magnitude as the comparable importance
+        # measure when aggregating this model across folds.
+        importance_df["importance"] = importance_df["absolute_coefficient"]
 
-        print("Linear Model Coefficients:")
-        print(importance_df)
+        # print("Linear Model Coefficients:")
+        # print(importance_df)
 
     else:
         print("This model does not expose feature importance or coefficients.")
         return None
+
+    # Collapse encoded columns back to their source feature. This makes the
+    # result comparable across folds even when one-hot categories differ.
+    if hasattr(fitted_model, "named_steps") and hasattr(preprocessor, "transformers_"):
+        source_columns = []
+        for _, _, columns in preprocessor.transformers_:
+            if isinstance(columns, str):
+                source_columns.append(columns)
+            elif columns is not None:
+                source_columns.extend(columns)
+
+        def source_feature(encoded_name):
+            name = str(encoded_name).split("__", 1)[-1]
+            matches = [
+                column for column in source_columns
+                if name == column or name.startswith(f"{column}_")
+            ]
+            return max(matches, key=len) if matches else name
+
+        importance_df["feature"] = importance_df["feature"].map(source_feature)
+        importance_df = importance_df.groupby("feature", as_index=False).agg(
+            {"importance": "sum"}
+        )
+        importance_df = importance_df.sort_values("importance", ascending=False)
 
     return importance_df
 
@@ -471,23 +504,23 @@ def create_models(preprocessor, cat_features_i):
         estimators=[
             ("catboost_e", catboost_model_for_ensemble),
             ("linear", linear_model),
-            #("xgboost", xgboost_model),
+            ("LightGBM", lightgbm_model),
         ],
         weights=[1, 1],
         n_jobs=-1
     )
 
     models = {
-        "Ensemble": ensemble, #0.43
+        #"Ensemble": ensemble, #0.43
         #"Hist Gradient Boosting": hist_gradient_model,
         #"Extra Trees Regressor": extra_trees_model,
-        #"Linear Regression": linear_model, #0.39
+        "Linear Regression": linear_model, #0.39
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        #"XGBoost": xgboost_model, #0.36
-        #"LightGBM": lightgbm_model, #0.35
-        #"CatBoost": catboost_model #0.4
+        "XGBoost": xgboost_model, #0.35
+        "LightGBM": lightgbm_model, #0.35
+        "CatBoost": catboost_model #0.4
     }
 
     return models
@@ -578,6 +611,7 @@ def main() -> None:
     for name, model in models_list.items():
 
         oof_predictions = []
+        fold_feature_importances = []
 
         for fold, ((train_idx, test_idx), baseline_predictions) in enumerate(
             zip(cv_folds, fold_baseline_predictions), start=1
@@ -589,12 +623,27 @@ def main() -> None:
             print(f"Evaluating {name}")
 
             model, results_1fold = train_crop_yield_model(X_train , X_test, y_train, y_test, model)
+            fold_importance = evaluate_feature_importance(model, X_train.columns)
+            if fold_importance is not None:
+                fold_importance = fold_importance[["feature", "importance"]].copy()
+                fold_importance["fold"] = fold
+                fold_feature_importances.append(fold_importance)
             fold_predictions = results_1fold["predictions"].copy()
             fold_predictions["baseline_pred"] = baseline_predictions
             fold_predictions["fold"] = fold
             oof_predictions.append(fold_predictions)
 
             print(results_1fold["R2"])
+
+        if fold_feature_importances:
+            mean_feature_importance = (
+                pd.concat(fold_feature_importances, ignore_index=True)
+                .groupby("feature", as_index=False)["importance"]
+                .mean()
+                .sort_values("importance", ascending=False)
+            )
+            print(f"Mean feature importance across 5 folds for {name}:")
+            print(mean_feature_importance.to_string(index=False))
 
         # Evaluate from concatenated out-of-fold predictions, with each baseline
         # prediction calculated using only that fold's training partition.
