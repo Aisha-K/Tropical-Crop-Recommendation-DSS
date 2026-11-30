@@ -51,43 +51,42 @@ st.write("Choose your location and farm size to see the ten strongest crop optio
 
 locations = load_locations()
 states = locations["state"].unique().tolist()
-with st.form("malaysia_recommendation_form"):
-    location_col, district_col, size_col = st.columns([1, 1, 1])
-    with location_col:
-        state = st.selectbox("State", states, key="my_state")
-    with district_col:
-        districts = locations.loc[locations["state"] == state, "district"].tolist()
-        district = st.selectbox("District", districts, key="my_district")
-    with size_col:
-        hectares = st.number_input(
-            "Farm size (hectares)", min_value=0.1, max_value=10000.0,
-            value=1.0, step=0.1, help="Enter the total area available for planting.",
-        )
-
-    st.markdown("#### Soil conditions")
-    ph_col, salinity_col, fertility_col = st.columns(3)
-    with ph_col:
-        soil_ph = st.number_input("Soil pH", min_value=0.0, max_value=14.0, value=5.8, step=0.1)
-    with salinity_col:
-        salinity = st.selectbox(
-            "Salinity",
-            ["low (<4 dS/m)", "moderate", "high"],
-            help="Choose the salinity level based on a soil test, if available.",
-        )
-    with fertility_col:
-        fertility = st.selectbox(
-            "Fertility",
-            ["high", "moderate", "low"],
-            help=(
-                "High – Consistently productive soil, good organic matter and healthy crop growth, Nitrogen > 0.25%.\n\n"
-                "Moderate – Average productivity, some organic matter, occasional fertilisation needed, Nitrogen between 0.10–0.25%.\n\n"
-                "Low – Poor productivity, little organic matter and frequent signs of nutrient deficiency."
-            ),
-        )
-
-    submitted = st.form_submit_button(
-        "Find suitable crops", type="primary", use_container_width=True
+location_col, district_col, size_col = st.columns([1, 1, 1])
+with location_col:
+    state = st.selectbox("State", states, key="my_state")
+with district_col:
+    districts = locations.loc[locations["state"] == state, "district"].tolist()
+    district = st.selectbox("District", districts, key=f"my_district_{state}")
+with size_col:
+    hectares = st.number_input(
+        "Farm size (hectares)", min_value=0.1, max_value=10000.0,
+        value=1.0, step=0.1, help="Enter the total area available for planting.",
     )
+
+st.markdown("#### Soil conditions")
+ph_col, salinity_col, fertility_col = st.columns(3)
+with ph_col:
+    soil_ph = st.number_input("Soil pH", min_value=0.0, max_value=14.0, value=5.8, step=0.1)
+with salinity_col:
+    salinity = st.selectbox(
+        "Salinity",
+        ["low (<4 dS/m)", "moderate", "high"],
+        help="Choose the salinity level based on a soil test, if available.",
+    )
+with fertility_col:
+    fertility = st.selectbox(
+        "Fertility",
+        ["high", "moderate", "low"],
+        help=(
+            "High – Consistently productive soil, good organic matter and healthy crop growth, Nitrogen > 0.25%.\n\n"
+            "Moderate – Average productivity, some organic matter, occasional fertilisation needed, Nitrogen between 0.10–0.25%.\n\n"
+            "Low – Poor productivity, little organic matter and frequent signs of nutrient deficiency."
+        ),
+    )
+
+submitted = st.button(
+    "Find suitable crops", type="primary", use_container_width=True
+)
 
 if submitted:
     with st.spinner("Combining district suitability, yield, and price data…"):
