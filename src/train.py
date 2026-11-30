@@ -165,7 +165,11 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     
     # Train model
     if isinstance(model, CatBoostRegressor):
-        model.fit(X_train, y_train, cat_features=["crop_species", "crop_type"])
+        has_state = "state" in X_train.columns and "state" in X_test.columns
+        if has_state:
+            model.fit(X_train, y_train, cat_features=["crop_species", "crop_type", "district","state"])
+        else:
+             model.fit(X_train, y_train, cat_features=["crop_species", "crop_type"])           
     else:
         model.fit(X_train, y_train)
 
@@ -320,7 +324,22 @@ class CloneableCatBoostRegressor(CatBoostRegressor):
             **{k: copy.deepcopy(v) for k, v in params.items()}
         )
 
-def create_models(preprocessor, cat_features_i):
+def create_models( cat_features_i, numerical_features, categorical_features):
+    #create pipeline first
+    categorical_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore")),
+    ])
+    numerical_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        #("scaler", StandardScaler()), #no need
+    ])
+    preprocessor = ColumnTransformer([
+        ("categorical", categorical_pipeline, categorical_features),
+        ("numerical", numerical_pipeline, numerical_features),
+    ])
+    
+    
     # 1. Linear Regression
     linear_model = make_pipeline(
         preprocessor,
@@ -330,7 +349,7 @@ def create_models(preprocessor, cat_features_i):
     ridge_model = Pipeline([
         ('preprocessor', preprocessor),
         ('model', Ridge(
-            alpha=1.0
+            alpha=0.1
         ))
     ])
 
@@ -491,18 +510,18 @@ def create_models(preprocessor, cat_features_i):
     ensemble = VotingRegressor(
         estimators=[
             ("catboost_e", catboost_model_for_ensemble),
-            #("linear", linear_model),
+            ("linear", linear_model),
             ("LightGBM", lightgbm_model),
         ],
-        weights=[1, 1],
+        weights=[1, 1, 1],
         n_jobs=-1
     )
 
     models = {
-        #"Ensemble": ensemble, #0.43
+        "Ensemble": ensemble, #0.43
         "Linear Regression": linear_model, #0.39
-        "Ridge Reression": ridge_model,
-        "Elastic Regression": elastic_model,
+        #"Ridge Regression": ridge_model,
+        #"Elastic Regression": elastic_model,
         #"Extra Trees Regressor": extra_trees_model,
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
@@ -514,69 +533,9 @@ def create_models(preprocessor, cat_features_i):
 
     return models
 
-def main() -> None:
-    # get features and target data
-    X, y = load_yield_data_features()
 
-    # optional feature processing (dependant on model)
-    categorical_features = [ "crop_species", "crop_type"]
-    numerical_features = [
-        'temperature_range',
-        'avg_temp_max',
-        'avg_temp_min',
-        "diff_from_maxtmp",
-        "diff_from_mintmp",
-        "ph_diff", 
-        "pH",
-        "soc",
-        "cec",
-        "nitrogen",
-        "clay",
-        "total_rainfall",
-        # 'et0_fao_evapotranspiration',
-        #'sunshine_duration',
-        #'precipitation_hours',
-        #'shortwave_radiation_sum'
-    ]
-
-    # for col in categorical_features:
-    #     X[col] = X[col].astype("category")
-
-    #limit columns in X to only those in categorical_features and numerical_features
-    X = X[categorical_features + numerical_features]
-
-    # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
-    kf = KFold(
-        n_splits=5,
-        shuffle=True,
-        random_state=42
-    )
-
-    categorical_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("encoder", OneHotEncoder(handle_unknown="ignore")),
-    ])
-    numerical_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        #("scaler", StandardScaler()), #no need
-    ])
-
-    preprocessor = ColumnTransformer([
-        ("categorical", categorical_pipeline, categorical_features),
-        ("numerical", numerical_pipeline, numerical_features),
-    ])
-
-
-    cat_feature_indices = [
-        X.columns.get_loc(col)
-        for col in categorical_features
-    ]
-
-    #create models
-    models_list = create_models(preprocessor, cat_features_i=cat_feature_indices)
-
-    #train and evaluate models
-
+def perform_5_fold_eval(models_list, X, y, kf):
+    
     results_df = pd.DataFrame(columns=["Model", "MAE", "RMSE", "R2"])
     cv_folds = list(kf.split(X))
     feature_importance_results = []
@@ -673,6 +632,46 @@ def main() -> None:
 
         results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
 
+    return results_df, feature_importance_results
+
+
+def main() -> None:
+    # get features and target data
+    X, y = load_yield_data_features()
+
+    # features
+    categorical_features = [ "crop_species", "crop_type", "district","state"]
+    numerical_features = [
+        # 'temperature_range',
+        # 'avg_temp_max',
+        # 'avg_temp_min',
+        # "diff_from_maxtmp",
+        # "diff_from_mintmp"
+    ]
+
+    #limit columns in X to only those in categorical_features and numerical_features
+    X = X[categorical_features + numerical_features]
+
+    # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
+    kf = KFold(
+        n_splits=5,
+        shuffle=True,
+        random_state=42
+    )
+
+    cat_feature_indices = [
+        X.columns.get_loc(col)
+        for col in categorical_features
+    ]
+
+    #create models
+    models_list = create_models( cat_feature_indices, 
+                                numerical_features, 
+                                categorical_features)
+
+    #train and evaluate models
+    results_df,feature_importance_results = perform_5_fold_eval(models_list, X, y, kf)
+
 
     # save results
     output_path = output_path = MODEL_DATA_DIR / f"results.csv"
@@ -686,10 +685,53 @@ def main() -> None:
         feature_importance_path = MODEL_DATA_DIR / "feature_importance.xlsx"
         feature_importance_df.to_excel(feature_importance_path, index=False)
 
-    #save final models
-    model = models_list["Ensemble"]
+
+
+    #save final models (ensemble for geo model)
+    model = models_list["Catboost"]
     model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"{name}_final.pkl")
+    joblib.dump(model, MODEL_DATA_DIR / f"castboost_final_geo_only.pkl")
+
+    #----------------------------------- second model
+    X, y = load_yield_data_features()
+    
+    # features
+    categorical_features_nogeo = [ "crop_species", "crop_type"]
+    numerical_features_nogeo = [
+        'temperature_range',
+        'avg_temp_max',
+        'avg_temp_min',
+        "diff_from_maxtmp",
+        "diff_from_mintmp",
+        "ph_diff", 
+        "pH",
+        "soc",
+        "cec",
+        "nitrogen",
+        "clay",
+        "total_rainfall",
+        # 'et0_fao_evapotranspiration',
+        #'sunshine_duration',
+        #'precipitation_hours',
+        #'shortwave_radiation_sum'
+    ]
+
+    X = X[categorical_features + numerical_features]
+    cat_feature_indices = [
+        X.columns.get_loc(col)
+        for col in categorical_features
+    ]
+
+    #create models
+    models_list = create_models( cat_feature_indices, 
+                                numerical_features_nogeo, 
+                                categorical_features_nogeo)
+
+    #save lightgbm model for soil + weather  one
+    model = models_list["LightGBM"]
+    perform_5_fold_eval(models_list, X, y, kf)
+    model = model.fit(X, y)
+    joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_nogeo.pkl")
 
 if __name__ == "__main__":
     main()

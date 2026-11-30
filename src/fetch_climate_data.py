@@ -197,7 +197,7 @@ def get_climate_data(
             )
 
         # Wait 61 seconds between batches to avoid rate limits
-        if batch_start + batch_size < len(district_df):
+        if climate_models and (batch_start + batch_size < len(district_df)):
             time.sleep(61) 
 
     # Return successful results from this invocation. They were appended above.
@@ -250,16 +250,16 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
         weather_df_2027 = get_climate_data(
             lat_long_df,
             "2027-01-01",
-            "2028-01-01",
+            "2027-12-30",
             start_batch=start_batch_two,
             climate_models=[
-                "CMCC_CM2_VHR4",
-                "FGOALS_f3_H",
-                "HiRAM_SIT_HR",
+                #"CMCC_CM2_VHR4",
+                #"FGOALS_f3_H",
+                #"HiRAM_SIT_HR",
                 "MRI_AGCM3_2_S",
-                "EC_Earth3P_HR",
-                "MPI_ESM1_2_XR",
-                "NICAM16_8S",
+                #"EC_Earth3P_HR",
+                #"MPI_ESM1_2_XR",
+                #"NICAM16_8S",
             ],
         )
         # save the file
