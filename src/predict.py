@@ -8,6 +8,7 @@ MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "Ensemble_
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
 
+
 @st.cache_resource
 def load_yield_model():
     return joblib.load(MODEL_PATH)
@@ -21,61 +22,119 @@ def load_eco_suitability_data():
 def load_price_data():
     return pd.read_csv(PRICE_DF_PATH)
 
-#flow
 
-#user inputs 
-TEST_INPUTS = {
-    "mean_min_temp_c": 15.0,
-    "mean_max_temp_c": 30.0,
-    "annual_rainfall_mm": 800.0,
-    "soil_ph": 6.5,
-    "fertility": "medium",
-    "salinity": "low",
-}
 
 #annual rainfall and temp can be predicted, or averages used
-def get_weather_data(location):
+def get_weather_data(location) -> dict:
     #TODO: Implement a function to fetch weather data for the given location. This function should return the mean minimum temperature, mean maximum temperature, and annual rainfall for the location.
     return None
 
 #soil ph, fertility, and salinity should be given by farmer
-def get_ranked_suitability(features: dict):
+def get_ranked_suitability(features_soil: dict, features_weather: dict):
+    """
+    Requires the following inputs:
+    weather/optional: mean_min_temp_c, mean_max_temp_c, annual_rainfall_mm
+    Soil: soil_ph, fertility, salinity"
+    """       
+
     df = load_eco_suitability_data()
-    #TODO if feature = None
-    rank_results = rank_crops(df, features)
+    if features_weather == None:
+        features_weather  = get_weather_data()
+    if features_soil == None:
+        #TODO error
+        print("soil features not provided")
+    rank_results = rank_crops(df, features_soil| features_weather )
     return rank_results
 
 
-def predict_yield(features: pd.DataFrame) -> pd.DataFrame:
+def predict_yield(crops: pd.DataFrame, weather_features:dict) -> pd.DataFrame:
     #A function to predict crop yield based on the provided data.
     # uses the ensemble model
-    #TODO requires the following features
+    """  
+    Requires the following inputs:
+    weather/optional: avg_temp_max, avg_temp_min'
+    Soil: #TODO
+    """
+
+    #need ecocrop data from TOPMX and TOPMN
+    eco_df = load_eco_suitability_data()
+    eco_df = eco_df[['TOPMX', 'TOPMN', 'crop_species']]
+
+    crops['avg_temp_min']= weather_features['avg_temp_min']
+    crops['avg_temp_max']= weather_features['avg_temp_max']
+
+    if weather_features==None:
+        weather_features  = get_weather_data()
+
+    #calculate differences
+    crops['diff_from_mintmp'] = crops['avg_temp_min'] - crops['TOPMN']
+    crops['diff_from_maxtmp'] = crops['TOPMX'] - crops['avg_temp_max']
+    crops['temperature_range'] = crops['avg_temp_max'] - crops['avg_temp_min']
+    crops['pH_diff'] = abs(crops['pH'] - crops['ph_optimal'])
 
     model = load_yield_model()
 
-    predictions = model.predict(features).clip(min=0)
+    predictions = model.predict(crops).clip(min=0)
 
-    results = features[["crop_species"]].copy()
+    results = crops[["crop_species"]].copy()
     results["predicted_yield"] = predictions
     return results
 
 
-def get_yield_prices(yield_df: pd.DataFrame):
+def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
+    price_df = load_price_data()
+    # for each predicted yield (tonnes/hectare), multiply by hectares
+    yield_df['total_yield_tonnes'] = yield_df['yield'] * hectares
+    # then get price, change (RM/kg) to RM/hectare
+    yield_df = yield_df.merge( 
+        price_df,
+        on = "crop_species",
+        how="left",
+        validate="one_to_one"
+    )
 
-    return None
+    yield_df['price_per_hectare'] = (yield_df['price']*1000) * yield_df['yield']
+
+    #rank by price
+    yield_df.sort_values(
+        "price_per_hectare",
+        ascending=False,
+        na_position="last",
+    ).reset_index(drop=True)
+
+    return yield_df
 
 
-def combined_dss():
+def combined_dss(features_soil:dict, features_weather:dict, hectares):
     #TODO: Implement a combined decision support system that 
     # integrates both the crop suitability ranking and the yield 
     # prediction model.
 
-    ranked_crops = get_ranked_suitability(location, soil_ph, fertility, salinity)    
+    ranked_crops = get_ranked_suitability(features_soil, features_weather)
 
+    top_10_yield = predict_yield(ranked_crops, )
+    top_10_prices = get_yield_prices_ranked(top_10_yield, hectares)
 
-    return None
+    return top_10_prices
 
 
 def main():
-    #test
-    pass
+ #user inputs  to test
+    weather_inputs = {
+        "mean_min_temp_c": 15.0,
+        "mean_max_temp_c": 30.0,
+        "annual_rainfall_mm": 800.0,
+    }   
+    soil_inputs = {
+        "soil_ph": 6.5,
+        "fertility": "medium",
+        "salinity": "low",
+    }
+
+    hectares = 5
+
+    results = combined_dss( weather_inputs, soil_inputs, hectares)
+    print(results)
+
+if __name__ == "__main__":
+    main()
