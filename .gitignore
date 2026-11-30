@@ -5,15 +5,21 @@ data/*
 data/raw/*
 !data/raw/ecocrop_missing_requirements.xlsx
 !data/raw/malaysian_crop_wholesale_prices_researched.xlsx
+!data/raw/unique_state_districts.csv
 
 
 /.venv
 models
 !models/.gitkeep
 /streamlit
+!/streamlit/
+/streamlit/static/
+/streamlit/utils/
 *.ipynb
 .cache.sqlite
 *.csv
 *.tsv
 catboost_info/*
-src/__pycache__/*
+*/__pycache__/*
+*.pyc
+

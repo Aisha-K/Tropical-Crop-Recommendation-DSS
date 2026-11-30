@@ -11,7 +11,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from predict import combined_dss_MY, load_yield_training_data
+from predict import combined_dss_MY
 
 
 st.set_page_config(
@@ -37,13 +37,10 @@ st.markdown(
 
 @st.cache_data
 def load_locations() -> pd.DataFrame:
-    return (
-        load_yield_training_data()[["state", "district"]]
-        .dropna()
-        .drop_duplicates()
-        .sort_values(["state", "district"])
-        .reset_index(drop=True)
-    )
+    locations_path = PROJECT_ROOT / "data" / "raw" / "unique_state_districts.csv"
+    return pd.read_csv(locations_path).dropna().drop_duplicates().sort_values(
+        ["state", "district"]
+    ).reset_index(drop=True)
 
 
 st.title("🌱 Cropwise")
