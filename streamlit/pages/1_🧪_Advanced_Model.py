@@ -14,8 +14,8 @@ from predict import combined_dss_adv
 
 
 st.set_page_config(page_title="Advanced model | Cropwise", page_icon="🧪", layout="wide")
-st.title("🧪 Advanced model")
-st.caption("Rank crop options using regional climate, soil conditions, predicted yield, and prices.")
+st.title("🧪 Advanced model: tropical regions")
+st.caption("For all tropical regions, rank crop options using regional climate, soil conditions, predicted yield, and prices.")
 
 weather_mode = st.radio(
     "Weather data source",
@@ -36,7 +36,7 @@ with st.form("advanced_model_form"):
     with hectares_col:
         hectares = st.number_input("Farm size (hectares)", min_value=0.1, max_value=10000.0, value=1.0, step=0.1)
 
-    st.subheader("Weather forecast")
+    st.subheader("Climate forecast")
     weather_col1, weather_col2, weather_col3 = st.columns(3)
     with weather_col1:
         avg_temp_max = st.number_input("Average maximum temperature (°C)", value=31.0, disabled=not manual_weather)

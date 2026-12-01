@@ -739,9 +739,14 @@ def main() -> None:
                                 numerical_features_nogeo, 
                                 categorical_features_nogeo)
 
-    #save lightgbm model for soil + weather  one
+
+    #lightgbm model for soil + weather vars only
     model = models_list["LightGBM"]
+    
+    #run tests
     perform_5_fold_eval(models_list, X, y, kf)
+    
+    
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
 

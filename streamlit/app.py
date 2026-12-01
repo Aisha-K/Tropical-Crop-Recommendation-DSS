@@ -43,7 +43,7 @@ def load_locations() -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
-st.title("🌱 Cropwise")
+st.title("🌱 Cropwise: Malaysia Model")
 st.caption("Malaysian crop recommendations shaped by local climate, soil, yield, and market data.")
 
 st.subheader("Your farm")
