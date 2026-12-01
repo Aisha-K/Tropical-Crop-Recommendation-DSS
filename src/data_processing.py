@@ -131,7 +131,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
     }
 
     crop_counts = crop_type_counts.copy()
-    crop_counts["_match_name"] = crop_counts["crop_type"].map(
+    crop_counts["_match_name"] = crop_counts["crop_species"].map(
         lambda value: (
             normalized_aliases.get(normalize_name(value), normalize_name(value))
             if pd.notna(value)
@@ -170,40 +170,46 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         "lemon_grass": ["Cymbopogon citratus"],  # serai
         "pomelo": ["Citrus grandis"],
         #"yam": ["Dioscorea alata", "Dioscorea esculenta"], #grown on small scale, probably meant keladi
-        #"coffee": #multiple species grown in malaysia
+        "coffee": ["Coffea liberica"], #multiple species grown in malaysia, choose one
         "roselle": ["Hibiscus sabdariffa var. sabdariffa"],  # probably
         "groundnuts": ["Arachis hypogaea"], 
+        "petai":["Parkia speciosa"],
+        "salak":["Salacca zalacca"],
+        "fragrant_lemon_grass":["Cymbopogon excavatus"],
+        "bitter_gourd":["Momordica charantia"],
+        "pumpkin":["Cucurbita moschata"],
+        "radish":["Raphanus sativus"],
+        "chinese_cabbage":["Brassica chinensis"],
+        "celery":["Apium graveolens var. dulce"]
+
     }
    
    # remove rows from joined that have more than one match and are not in the proper_match dictionary
     for key, values in proper_match.items():
         joined = joined[
             ~(
-                (joined["crop_type"] == key)
+                (joined["crop_species"] == key)
                 & (~joined["ScientificName"].isin(values))
             )
         ]
 
     #manually join yam to "Colocasia esculenta" from eco crop, as it is referred to as keladi/yam in malaysia
     keladi_row = ecocrop_df[ecocrop_df["ScientificName"] == "Colocasia esculenta"]
-    joined = pd.concat([joined, keladi_row.assign(crop_type="yam", count = 67)], ignore_index=True)
-
-    #get rid of some duplicates
-    joined = joined.loc[joined["EcoPortCode"] != 13541] #remove one lemongrass as they have simlar requirements
-    joined = joined.loc[joined["EcoPortCode"] != 750] #remove less common coffee
+    #special processing for keladi yam
+    joined = pd.concat([joined, keladi_row.assign(crop_species="yam", count = 67)], ignore_index=True)
     joined = joined.loc[joined["EcoPortCode"] != 5387] #remove other yam
     joined = joined.loc[joined["EcoPortCode"] != 400] #remove other yam
 
-    #add data for crops that are missing from the ecocrop data (~16)
-    #read in file and merge to the joined dataframe
-    missing_crops_path = RAW_DATA_DIR / "ecocrop_missing_requirements.xlsx"
-    missing_crops_df = pd.read_excel(missing_crops_path)
-    # Set crop_type as index for updating
-    missing_crops_df = missing_crops_df.set_index("crop_type")
+    # #add data for crops that are missing from the ecocrop data (~16)
+    # #read in file and merge to the joined dataframe
+    # missing_crops_path = RAW_DATA_DIR / "ecocrop_missing_requirements.xlsx"
+    # missing_crops_df = pd.read_excel(missing_crops_path)
+    # # Set crop_type as index for updating
+    # missing_crops_df = missing_crops_df.set_index("crop_species")
 
-    # Update existing columns only where joined has missing values
-    joined = joined.set_index("crop_type")
-    joined.update(missing_crops_df)
+    # # Update existing columns only where joined has missing values
+    # joined = joined.set_index("crop_species")
+    # joined.update(missing_crops_df)
 
     joined = joined.reset_index()
 
@@ -279,9 +285,8 @@ def main() -> None:
 
     #output list of included crop types
     crop_type_counts = (
-        new_yield_df["crop_species"]
+        new_yield_df[["crop_species","crop_type"]]
         .value_counts(dropna=False)
-        .rename_axis("crop_type")
         .reset_index(name="count")
     )
     dataframes.append(("Crop types", crop_type_counts))
@@ -296,10 +301,12 @@ def main() -> None:
     # match EcoCrop rows to crop types from the district data
     ecocrop_df_new = match_ecocrop_to_crops(dataframes[0][1], crop_type_counts)
     #drop rows with low counts
-    ecocrop_df_new = ecocrop_df_new[ecocrop_df_new['count'] > 4]
-    ecocrop_df_new = ecocrop_df_new.rename(columns={'crop_type':'crop_species'})
+    ecocrop_df_new = ecocrop_df_new[ecocrop_df_new['count'] > 9]
     ecocrop_df_new = remove_rows(ecocrop_df_new)
+    ecocrop_df_unmatched = ecocrop_df_new[ecocrop_df_new["ScientificName"].isna()].copy()
+    ecocrop_df_new = ecocrop_df_new[ecocrop_df_new["ScientificName"].notna()].copy()
     dataframes.append(("ecocrop_matched", ecocrop_df_new))
+    dataframes.append(("unmatched_in_ecocrop", ecocrop_df_unmatched))
 
     ##----- Climate data
 

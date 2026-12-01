@@ -91,7 +91,7 @@ crop_recommendation_dss/
 
 ## Future work
 
-- Retrieve crop production/area (yield) data for more recent years, farm-level data, or verifiable data with more information
+- Retrieve crop production/area (yield) farm-level data, or verifiable data with more information
 - Find + incorporate more price data
 - Incorporate NPK
 - Weather forecasting instead of historical data
