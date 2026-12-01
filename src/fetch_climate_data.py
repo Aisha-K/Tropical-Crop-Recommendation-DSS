@@ -234,12 +234,12 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
 
     if start_batch_one != -1:
         # make API requests toget climate data for each district
-        weather_df_2017 = get_climate_data(
-            lat_long_df, "2016-01-01", "2018-01-01", start_batch=start_batch_one    
+        weather_df_2016_2024 = get_climate_data(
+            lat_long_df, "2016-01-01", "2024-12-31", start_batch=start_batch_one
         )
         #save the file
-        weather_df_2017.to_csv(RAW_DATA_DIR / "weather_df_api_2017.csv", index=False)
-        print(f"Saved weather data for 2017 to weather_df_api_2017.csv with {len(weather_df_2017)} records.")
+        weather_df_2016_2024.to_csv(RAW_DATA_DIR / "weather_df_api_2016_2024.csv", index=False)
+        print(f"Saved weather data for 2016-2024 to weather_df_api_2016_2024.csv with {len(weather_df_2016_2024)} records.")
         #delete the tmp district_weather_daily.csv file if it exists
         tmp_weather_file = Path("./data/district_weather_daily.csv")
         if tmp_weather_file.exists():
@@ -276,7 +276,7 @@ if __name__ == "__main__":
         "--start-batch-one",
         type=int,
         default=1,
-        help="1-based batch number to start from (default: 1) for data from 2016-01-01 to 2018-01-01",
+        help="1-based batch number to start from (default: 1) for data from 2016-01-01 to 2024-12-31",
     )
     parser.add_argument(
         "--start-batch-two",
