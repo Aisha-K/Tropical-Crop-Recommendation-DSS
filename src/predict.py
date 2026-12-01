@@ -5,10 +5,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from catboost import CatBoostRegressor
-from train import CloneableCatBoostRegressor
 
 ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "LightGBM_final_adv.pkl"
-GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "Catboost_final_MY.pkl"
+GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "CatBoost_final_MY.pkl"
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
 WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"

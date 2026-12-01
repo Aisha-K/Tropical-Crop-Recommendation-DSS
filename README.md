@@ -10,9 +10,10 @@ Malaysian data to provide a model for tropical climates.
 
 - Frontend: Streamlit UI (Material Design-inspired theme based on `jmedia65/awesome-streamlit-themes`)
 - Backend: models 
-    - Placeholder ML model interface
-    - Rule-based FAO suitability model
-    - Economic Return model
+    - API calls for weather data
+    - ML Yield model (core)
+    - Rule-based ecological ecocrop suitability model
+    - Basic prica data for revenue
 
 ## Requirements
 
@@ -71,15 +72,13 @@ crop_recommendation_dss/
 ├── .gitignore
 ├── data/
 │   ├── raw/
+│   ├── models/
 │   └── processed/
 ├── models/
 ├── references/
 │   └── data_sources.md
 ├── src/
-│   ├── data_processing.py
-│   ├── evaluate.py
-│   ├── feature.py
-│   └── train.py
+│   └── [main python sripts]
 ├── streamlit/
 │   ├── .streamlit/
 │   ├── app.py

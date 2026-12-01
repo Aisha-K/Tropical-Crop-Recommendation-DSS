@@ -450,7 +450,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     #     # inverse_func=np.expm1
     # )
 
-    catboost_model_for_ensemble = CloneableCatBoostRegressor(
+    catboost_model_cloneable = CloneableCatBoostRegressor(
         iterations=500, #500, 1000
         learning_rate=0.05, # 0.03, 1
         depth=8, # 4, 6, 8
@@ -461,15 +461,15 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         cat_features=cat_features_i
     )
 
-    catboost_model = CloneableCatBoostRegressor(
-        iterations=500, #500, 1000
-        learning_rate=0.05, # 0.03, 1
-        depth=8, # 4, 6, 8
-        #l2_leaf_reg=5, #3,5,10
-        loss_function="RMSE",
-        verbose=0,
-        random_seed=42,
-    )
+    # catboost_model = CloneableCatBoostRegressor(
+    #     iterations=500, #500, 1000
+    #     learning_rate=0.05, # 0.03, 1
+    #     depth=8, # 4, 6, 8
+    #     #l2_leaf_reg=5, #3,5,10
+    #     loss_function="RMSE",
+    #     verbose=0,
+    #     random_seed=42,
+    # )
 
     # 6. LightGBM
     lightgbm_model = TransformedTargetRegressor(
@@ -509,7 +509,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
 
     ensemble = VotingRegressor(
         estimators=[
-            ("catboost_e", catboost_model_for_ensemble),
+            ("catboost_e", catboost_model_cloneable),
             ("linear", linear_model),
             ("LightGBM", lightgbm_model),
         ],
@@ -528,7 +528,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         #"Gradient Boosting": gradient_boosting_model,
         "XGBoost": xgboost_model, #0.37
         "LightGBM": lightgbm_model, #0.39, no geo vars
-        "CatBoost": catboost_model #0.4
+        "CatBoost": catboost_model_cloneable #0.4
     }
 
     return models
@@ -688,9 +688,21 @@ def main() -> None:
 
 
     #save final models (ensemble for geo model)
-    model = models_list["Catboost"]
+    catboost_model = CatBoostRegressor(
+        iterations=500, #500, 1000
+        learning_rate=0.05, # 0.03, 1
+        depth=8, # 4, 6, 8
+        #l2_leaf_reg=5, #3,5,10
+        loss_function="RMSE",
+        verbose=0,
+        random_seed=42,
+        cat_features=cat_feature_indices
+    )
+        
+    model = catboost_model
     model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"castboost_final_geo_only.pkl")
+    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY.pkl")
+    print("Model saved: castboost_final_MY.pkl")
 
     #----------------------------------- second model
     X, y = load_yield_data_features()
@@ -716,10 +728,10 @@ def main() -> None:
         #'shortwave_radiation_sum'
     ]
 
-    X = X[categorical_features + numerical_features]
+    X = X[categorical_features_nogeo + numerical_features_nogeo]
     cat_feature_indices = [
         X.columns.get_loc(col)
-        for col in categorical_features
+        for col in categorical_features_nogeo
     ]
 
     #create models
@@ -731,7 +743,7 @@ def main() -> None:
     model = models_list["LightGBM"]
     perform_5_fold_eval(models_list, X, y, kf)
     model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_nogeo.pkl")
+    joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
 
 if __name__ == "__main__":
     main()
