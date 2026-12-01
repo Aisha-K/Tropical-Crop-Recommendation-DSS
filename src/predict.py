@@ -4,6 +4,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
+import requests
 from catboost import CatBoostRegressor
 
 ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "LightGBM_final_adv.pkl"
@@ -44,9 +45,44 @@ def get_weather_data_MY(district) -> dict:
     return district_weather.select_dtypes(include="number").mean().to_dict()
 
 def make_climate_api_call(lat, long):
-    # get climate forecast
-    # "https://climate-api.open-meteo.com/v1/climate"
-    pass
+    """Fetch a one-year climate-model ensemble summary for the given location."""
+    url = "https://climate-api.open-meteo.com/v1/climate"
+    params = {
+        "latitude": lat,
+        "longitude": long,
+        "start_date": "2027-01-01",
+        "end_date": "2028-01-01",
+        "models": [
+            "MPI_ESM1_2_XR"
+        ],
+        "daily": ["temperature_2m_max", "temperature_2m_min", "precipitation_sum"],
+    }
+    error_message = (
+        "the app failed to fetch data from https://open-meteo.com/en/docs/climate-api?, "
+        "please enter forecast data for the region manually"
+    )
+    try:
+        response = requests.get(url, params=params, timeout=30)
+        response.raise_for_status()
+        payload = response.json()
+        model_responses = payload if isinstance(payload, list) else [payload]
+        model_summaries = []
+        for model_data in model_responses:
+            daily = model_data.get("daily", {})
+            required = ("temperature_2m_max", "temperature_2m_min", "precipitation_sum")
+            if not all(daily.get(name) for name in required):
+                continue
+            model_summaries.append({
+                "avg_temp_max": float(np.nanmean(daily["temperature_2m_max"])),
+                "avg_temp_min": float(np.nanmean(daily["temperature_2m_min"])),
+                "total_rainfall": float(np.nansum(daily["precipitation_sum"])),
+            })
+        if not model_summaries:
+            raise ValueError("The API response did not contain the requested daily values.")
+        return pd.DataFrame(model_summaries).mean().to_dict()
+    except Exception as exc:
+        raise RuntimeError("".join(error_message)) from exc
+
 
 #soil ph, fertility, and salinity should be given by farmer
 def get_ranked_suitability_MY(district: str, features_soil: dict | None = None, features_weather: dict | None = None):
@@ -102,9 +138,11 @@ def predict_yield_adv(crops, weather_features, soil_features):
     Weather data: avg_temp_max, avg_temp_min, total_rainfall
     Soil data: pH, soc, cec, nitrogen, clay
     """
-    eco_columns = ["crop_species", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX"]
-    crop_data = load_eco_suitability_data()[eco_columns].copy()
-    crop_categories = load_eco_suitability_data().drop_duplicates("crop_species").set_index("crop_species")["CAT"]
+    eco_columns = ["crop_species", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX", "CAT"]
+    eco_data = load_eco_suitability_data().drop_duplicates("crop_species")
+    candidates = crops[["crop_species"]].drop_duplicates()
+    crop_data = candidates.merge(eco_data[eco_columns], on="crop_species", how="left")
+    crop_categories = eco_data.set_index("crop_species")["CAT"]
     crop_data["crop_type"] = crop_data["crop_species"].map(crop_categories).fillna("unknown")
 
     crop_data["avg_temp_max"] = weather_features["avg_temp_max"]
@@ -133,7 +171,9 @@ def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
     if "commodity_english" in price_df.columns:
         price_df = price_df.rename(columns={"commodity_english": "crop_species"})
     yield_df = yield_df.rename(columns={"predicted_yield": "yield"})
+    yield_df["predicted_yield_t_ha"] = yield_df["yield"]
     yield_df["total_yield_tonnes"] = yield_df["yield"] * hectares
+    yield_df["farm_yield_tonnes"] = yield_df["total_yield_tonnes"]
     yield_df = yield_df.merge(price_df, on="crop_species", how="left")
     yield_df["price_per_hectare"] = yield_df["price"] * 1000 * yield_df["yield"]
     yield_df["estimated_revenue_rm"] = yield_df["price"] * 1000 * yield_df["total_yield_tonnes"]
@@ -164,9 +204,35 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
     return get_yield_prices_ranked(yields, hectares)
 
 
-def combined_dss_adv():
-    #TODO
-    pass
+def combined_dss_adv(
+    latitude,
+    longitude,
+    hectares,
+    soil_features,
+    weather_features=None,
+):
+    """Rank suitable crops, then order the best ten by predicted farm revenue."""
+    if weather_features is None:
+        weather_features = make_climate_api_call(latitude, longitude)
+
+    suitability_inputs = {
+        "mean_max_temp_c": weather_features["avg_temp_max"],
+        "mean_min_temp_c": weather_features["avg_temp_min"],
+        "annual_rainfall_mm": weather_features["total_rainfall"],
+        "soil_ph": soil_features["pH"],
+        "fertility": soil_features["fertility"],
+        "salinity": soil_features["salinity"],
+    }
+    top_suitable = rank_crops(load_eco_suitability_data(), suitability_inputs).head(10)
+    top_suitable["crop_species"] = top_suitable["crop_name"]
+
+    yield_predictions = predict_yield_adv(top_suitable, weather_features, soil_features)
+    yield_predictions = yield_predictions.merge(
+        top_suitable[["crop_species", "overall_score"]],
+        on="crop_species",
+        how="left",
+    )
+    return get_yield_prices_ranked(yield_predictions, hectares)
 
 def main():
  #user inputs  to test
