@@ -16,7 +16,7 @@ DATA_FILES = {
     "ecocrop": (RAW_DATA_DIR / "EcoCrop_DB.csv", None),
     "district_crop_area": (RAW_DATA_DIR / "crops_district_area.csv", "planted_area"),
     "district_crop_production": (RAW_DATA_DIR / "crops_district_production.csv", "production"),
-    "weather_df_api_2017": (RAW_DATA_DIR / "weather_df_api_2017.csv", None),
+    "weather_df_api_2016_2024": (RAW_DATA_DIR / "weather_df_api_2016_2024.csv", None),
     "weather_df_api_2027": (RAW_DATA_DIR / "weather_df_api_2027.csv", None),
     "soil_district_data": (RAW_DATA_DIR / "soil_data.csv", None)
 }
@@ -68,26 +68,12 @@ def list_crop_values(name: str, df: pd.DataFrame) -> None:
 def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.DataFrame:
     """Aggregate daily climate data to annual averages per district."""
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
-
-    if(index == 3): #2017 data for yield
-        annual_averages = climate_df.groupby(["district"], as_index=False).agg({
-            "temperature_2m_max": "mean",
-            "temperature_2m_min": "mean",
-            "temperature_2m_mean": 'mean',
-            #"et0_fao_evapotranspiration": "mean",
-            #"sunshine_duration": "mean",
-            #"precipitation_hours": "mean",
-            #"shortwave_radiation_sum": "mean",
-            "rain_sum": "sum"
-        })
-        annual_averages['year'] = pd.to_datetime(["2017"]*len(annual_averages)).year
-    else:
-        annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
-            "temperature_2m_max": "mean",
-            "temperature_2m_min": "mean",
-            "temperature_2m_mean": 'mean',
-            "rain_sum": "sum"
-        })
+    annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
+        "temperature_2m_max": "mean",
+        "temperature_2m_min": "mean",
+        "temperature_2m_mean": "mean",
+        "rain_sum": "sum",
+    })
 
     # Rename columns for clarity
     annual_averages.rename(columns={
@@ -317,7 +303,7 @@ def main() -> None:
 
     ##----- Climate data
 
-    # process 2017 data for yield part, and recent years for ecocrop suitability
+    # Aggregate annual weather data; the yield merge below selects its matching year.
     for index in (3, 4):
         name, climate_df = dataframes[index]
         dataframes[index] = (
