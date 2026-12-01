@@ -26,6 +26,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.model_selection import KFold, train_test_split
+from sklearn.base import clone
 from xgboost import XGBRegressor
 from catboost import CatBoostRegressor
 from lightgbm import LGBMRegressor
@@ -223,7 +224,7 @@ def evaluate_feature_importance_simple(model, feature_names):
     #    print(f"Model {type(model).__name__} does not support feature importance.")
 
 
-def evaluate_feature_importance(model, feature_names=None):
+def evaluate_feature_importance(model, feature_names=None, verbose=True):
     """Extract feature importance from tree-based and linear models."""
 
     # Unwrap TransformedTargetRegressor, if present
@@ -287,7 +288,8 @@ def evaluate_feature_importance(model, feature_names=None):
         # print(importance_df)
 
     else:
-        print("This model does not expose feature importance or coefficients.")
+        if verbose:
+            print("This model does not expose feature importance or coefficients.")
         return None
 
     # Collapse encoded columns back to their source feature. This makes the
@@ -635,9 +637,120 @@ def perform_5_fold_eval(models_list, X, y, kf):
     return results_df, feature_importance_results
 
 
+def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evaluation_set=""):
+    """Evaluate models with four expanding-window, year-based validation folds."""
+    temporal_folds = [
+        (range(2018, 2021), 2021),
+        (range(2018, 2022), 2022),
+        (range(2018, 2023), 2023),
+        (range(2018, 2024), 2024),
+    ]
+    year_values = pd.to_numeric(pd.Series(years, index=X.index), errors="coerce")
+    fold_rows = []
+    all_feature_importances = []
+
+    for model_name, model in models_list.items():
+        model_fold_rows = []
+        model_fold_importances = []
+        print(f"\n4-fold expanding-window temporal evaluation: {model_name}")
+
+        for fold_number, (training_years, validation_year) in enumerate(temporal_folds, start=1):
+            train_mask = year_values.isin(training_years)
+            validation_mask = year_values.eq(validation_year)
+            if not train_mask.any() or not validation_mask.any():
+                raise ValueError(
+                    f"Temporal fold {fold_number} needs training years "
+                    f"{min(training_years)}-{max(training_years)} and validation "
+                    f"year {validation_year}; one partition is empty."
+                )
+
+            X_train, X_validation = X.loc[train_mask], X.loc[validation_mask]
+            y_train, y_validation = y.loc[train_mask], y.loc[validation_mask]
+            fold_model = clone(model)
+            fitted_model, fold_results = train_crop_yield_model(
+                X_train, X_validation, y_train, y_validation, fold_model
+            )
+            fold_importance = evaluate_feature_importance(
+                fitted_model, X_train.columns, verbose=False
+            )
+            if fold_importance is not None:
+                fold_importance = fold_importance[["feature", "importance"]].copy()
+                fold_importance["Fold"] = fold_number
+                model_fold_importances.append(fold_importance)
+
+            predictions = fold_results["predictions"]
+            metrics = {
+                "Evaluation set": evaluation_set,
+                "Model": model_name,
+                "Fold": fold_number,
+                "Training years": f"{min(training_years)}-{max(training_years)}",
+                "Validation year": validation_year,
+                "MAE": mean_absolute_error(predictions["actual"], predictions["y_pred"]),
+                "RMSE": mean_squared_error(
+                    predictions["actual"], predictions["y_pred"]
+                ) ** 0.5,
+                "R2": r2_score(predictions["actual"], predictions["y_pred"]),
+                "R2_std": np.nan,
+            }
+            model_fold_rows.append(metrics)
+            print(
+                f"Fold {fold_number} (train {metrics['Training years']}, "
+                f"validate {validation_year}): MAE={metrics['MAE']:.4f}, "
+                f"RMSE={metrics['RMSE']:.4f}, R²={metrics['R2']:.4f}"
+            )
+
+        fold_metrics = pd.DataFrame(model_fold_rows)
+        average_row = {
+            "Evaluation set": evaluation_set,
+            "Model": model_name,
+            "Fold": "Average across 4 folds",
+            "Training years": "2018-2024 expanding window",
+            "Validation year": "2021-2024",
+            "MAE": fold_metrics["MAE"].mean(),
+            "RMSE": fold_metrics["RMSE"].mean(),
+            "R2": fold_metrics["R2"].mean(),
+            "R2_std": fold_metrics["R2"].std(),
+        }
+        print(
+            f"Average across 4 folds for {model_name}: "
+            f"MAE={average_row['MAE']:.4f}, RMSE={average_row['RMSE']:.4f}, "
+            f"R²={average_row['R2']:.4f} ± {average_row['R2_std']:.4f}"
+        )
+        fold_rows.extend(model_fold_rows)
+        fold_rows.append(average_row)
+
+        if model_fold_importances:
+            mean_importance = (
+                pd.concat(model_fold_importances, ignore_index=True)
+                .groupby("feature", as_index=False)["importance"]
+                .mean()
+                .sort_values("importance", ascending=False)
+            )
+            mean_importance.insert(0, "Model", model_name)
+            mean_importance.insert(0, "Evaluation set", evaluation_set)
+            all_feature_importances.append(mean_importance)
+            print(f"Mean feature importance across 4 temporal folds for {model_name}:")
+            print(mean_importance.to_string(index=False))
+
+    results = pd.DataFrame(fold_rows)
+    feature_importances = (
+        pd.concat(all_feature_importances, ignore_index=True)
+        if all_feature_importances
+        else pd.DataFrame(columns=["Evaluation set", "Model", "feature", "importance"])
+    )
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        results.to_csv(save_path, index=False)
+    return results, feature_importances
+
+
 def main() -> None:
     # get features and target data
     X, y = load_yield_data_features()
+    years = X["year"].copy()
+    temporal_results = []
+    temporal_feature_importances = []
 
     # features
     categorical_features = [ "crop_species", "crop_type", "district","state"]
@@ -670,7 +783,14 @@ def main() -> None:
                                 categorical_features)
 
     #train and evaluate models
+    #run 1 = simple 5 fold eval
     results_df,feature_importance_results = perform_5_fold_eval(models_list, X, y, kf)
+    #run 2: temporal eval
+    temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
+        models_list, X, y, years, evaluation_set="Malaysian model"
+    )
+    temporal_results.append(temporal_metrics)
+    temporal_feature_importances.append(temporal_importance)
 
 
     # save results
@@ -706,6 +826,7 @@ def main() -> None:
 
     #----------------------------------- second model
     X, y = load_yield_data_features()
+    years = X["year"].copy()
     
     # features
     categorical_features_nogeo = [ "crop_species", "crop_type"]
@@ -745,10 +866,28 @@ def main() -> None:
     
     #run tests
     perform_5_fold_eval(models_list, X, y, kf)
+    temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
+        models_list, X, y, years, evaluation_set="Advanced model"
+    )
+    temporal_results.append(temporal_metrics)
+    temporal_feature_importances.append(temporal_importance)
     
     
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
+
+    temporal_results_path = PROJECT_ROOT / "models" / "temporal_eval_4fold.csv"
+    temporal_results_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.concat(temporal_results, ignore_index=True).to_csv(
+        temporal_results_path, index=False
+    )
+    print(f"Saved four-fold temporal evaluation results to {temporal_results_path}")
+
+    temporal_importance_path = PROJECT_ROOT / "models" / "temporal_feature_importance_4fold.csv"
+    combined_importances = pd.concat(temporal_feature_importances, ignore_index=True)
+    combined_importances["importance"] = combined_importances["importance"].round(6)
+    combined_importances.to_csv(temporal_importance_path, index=False)
+    print(f"Saved temporal feature importances to {temporal_importance_path}")
 
 if __name__ == "__main__":
     main()
