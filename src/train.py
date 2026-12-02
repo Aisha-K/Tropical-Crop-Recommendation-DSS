@@ -459,15 +459,15 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     )
 
     models = {
-        #"Ensemble": ensemble, 
+        "Ensemble": ensemble, 
         "Linear Regression": linear_model,
-        "Ridge Regression": ridge_model,
+        #"Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
         #"Extra Trees Regressor": extra_trees_model,
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        #"XGBoost": xgboost_model, 
+        "XGBoost": xgboost_model, 
         "LightGBM": lightgbm_model, 
         "CatBoost": catboost_model 
     }
@@ -719,25 +719,11 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
     return results, feature_importances
 
 
-def main() -> None:
-    # get features and target data
-    X, y = load_yield_data_features()
+def test_models( X, y, model_name ,
+        categorical_features, numerical_features,
+        results_df, feature_importance, temporal_results, temporal_feature_importances):
+
     years = X["year"].copy()
-    temporal_results = []
-    temporal_feature_importances = []
-
-    # features
-    categorical_features = [ "crop_species", "crop_type", "district","state"]
-    numerical_features = [
-        'temperature_range',
-        'avg_temp_max',
-        'avg_temp_min',
-        "diff_from_maxtmp",
-        "diff_from_mintmp"
-    ]
-
-    #limit columns in X to only those in categorical_features and numerical_features
-    X = X[categorical_features + numerical_features]
 
     # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
     kf = KFold(
@@ -758,28 +744,43 @@ def main() -> None:
 
     #train and evaluate models
     #run 1 = simple 5 fold eval
-    results_df,feature_importance_results = perform_5_fold_eval(models_list, X, y, kf)
+    fivefold_results, fivefold_importance = perform_5_fold_eval(models_list, X, y, kf)
+    fivefold_results.insert(0, "Evaluation set", model_name)
+    results_df.extend(fivefold_results.to_dict("records"))
+    for importance_df in fivefold_importance:
+        importance_df.insert(0, "Evaluation set", model_name)
+        feature_importance.extend(importance_df.to_dict("records"))
     #run 2: temporal eval
     temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
-        models_list, X, y, years, evaluation_set="Malaysian model"
+        models_list, X, y, years, evaluation_set=model_name
     )
     temporal_results.append(temporal_metrics)
     temporal_feature_importances.append(temporal_importance)
+    
+    return results_df, feature_importance, temporal_results, temporal_feature_importances
 
 
-    # save results
-    output_path = output_path = MODEL_DATA_DIR / f"results.csv"
-    results_df.to_csv(output_path, index=False)
+def main() -> None:
+    results_df = []
+    feature_importance = []
+    temporal_results = []
+    temporal_feature_importances = []
 
-    if feature_importance_results:
-        feature_importance_df = pd.concat(
-            feature_importance_results, ignore_index=True
-        )
-        feature_importance_df["importance"] = feature_importance_df["importance"].round(2)
-        feature_importance_path = MODEL_DATA_DIR / "feature_importance.xlsx"
-        feature_importance_df.to_excel(feature_importance_path, index=False)
+    # Model 1---------
+    # features
+    categorical_features = [ "crop_species", "crop_type", "district","state"]
+    numerical_features = [
+    ]
+
+   # get features and target data
+    X, y = load_yield_data_features()
+
+    #limit columns in X to only those in categorical_features and numerical_features
+    X = X[categorical_features + numerical_features + ["year"]]
 
 
+    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features, 
+                results_df, feature_importance, temporal_results, temporal_feature_importances)
 
     #save final models (ensemble for geo model)
     catboost_model = CatBoostRegressor(
@@ -790,7 +791,7 @@ def main() -> None:
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
-        cat_features=cat_feature_indices
+        cat_features=categorical_features
     )
         
     model = catboost_model
@@ -800,11 +801,10 @@ def main() -> None:
 
     #----------------------------------- second model
     X, y = load_yield_data_features()
-    years = X["year"].copy()
     
     # features
-    categorical_features_nogeo = [ "crop_species", "crop_type"]
-    numerical_features_nogeo = [
+    categorical_features = [ "crop_species", "crop_type"]
+    numerical_features = [
         'temperature_range',
         'avg_temp_max',
         'avg_temp_min',
@@ -823,41 +823,72 @@ def main() -> None:
         #'shortwave_radiation_sum'
     ]
 
-    X = X[categorical_features_nogeo + numerical_features_nogeo]
-    cat_feature_indices = [
-        X.columns.get_loc(col)
-        for col in categorical_features_nogeo
-    ]
+    X = X[categorical_features + numerical_features + ["year"]]
+   
 
-    #create models
-    models_list = create_models( cat_feature_indices, 
-                                numerical_features_nogeo, 
-                                categorical_features_nogeo)
+    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features, 
+                results_df, feature_importance, temporal_results, temporal_feature_importances)
 
 
     #lightgbm model for soil + weather vars only
-    model = models_list["LightGBM"]
+    # model = 
     
-    #run tests
-    perform_5_fold_eval(models_list, X, y, kf)
-    temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
-        models_list, X, y, years, evaluation_set="Advanced model"
-    )
-    temporal_results.append(temporal_metrics)
-    temporal_feature_importances.append(temporal_importance)
-    
-    
-    model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
+    # model = model.fit(X, y)
+    # joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
 
-    temporal_results_path = PROJECT_ROOT / "models" / "temporal_eval_4fold.csv"
+    #----------------------------------- third model
+    #adv MY model
+    X, y = load_yield_data_features()
+
+    # features
+    categorical_features = [ "crop_species", "crop_type", "district","state"]
+    numerical_features = [
+        'temperature_range',
+        'avg_temp_max',
+        'avg_temp_min',
+        "diff_from_maxtmp",
+        "diff_from_mintmp",
+        "ph_diff", 
+        "pH",
+        "soc",
+        "cec",
+        "nitrogen",
+        "clay",
+    ]
+
+    #limit columns in X to only those in categorical_features and numerical_features
+    X = X[categorical_features + numerical_features+ ['year']]
+
+    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced MY model",categorical_features, numerical_features, 
+                results_df, feature_importance, temporal_results, temporal_feature_importances)
+
+
+    #save final best model
+    #TODO
+
+
+    # Save the accumulated five-fold outputs once after all model evaluations.
+    results_path = MODEL_DATA_DIR / "eval_5fold.csv"
+    results_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(results_df).to_csv(results_path, index=False)
+    print(f"Saved five-fold evaluation results to {results_path}")
+
+    if feature_importance:
+        feature_importance_df = pd.DataFrame(feature_importance)
+        feature_importance_df["importance"] = feature_importance_df["importance"].round(2)
+        feature_importance_path = MODEL_DATA_DIR / "feature_importance_5fold.csv"
+        feature_importance_df.to_csv(feature_importance_path, index=False)
+        print(f"Saved five-fold feature importances to {feature_importance_path}")
+
+    # output accumalated temporal files
+    temporal_results_path = PROJECT_ROOT / "data"/ "model" / "temporal_eval_4fold.csv"
     temporal_results_path.parent.mkdir(parents=True, exist_ok=True)
     pd.concat(temporal_results, ignore_index=True).to_csv(
         temporal_results_path, index=False
     )
     print(f"Saved four-fold temporal evaluation results to {temporal_results_path}")
 
-    temporal_importance_path = PROJECT_ROOT/ "data" / "models" / "temporal_feature_importance_4fold.csv"
+    temporal_importance_path = PROJECT_ROOT/ "data" / "model" / "temporal_feature_importance_4fold.csv"
     combined_importances = pd.concat(temporal_feature_importances, ignore_index=True)
     combined_importances["importance"] = combined_importances["importance"].round(6)
     combined_importances.to_csv(temporal_importance_path, index=False)
