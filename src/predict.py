@@ -169,7 +169,8 @@ def predict_yield_adv(crops, weather_features, soil_features):
         "soc", "cec", "nitrogen", "clay", "total_rainfall",
     ]
     crop_data["predicted_yield"] = np.maximum(load_advanced_yield_model().predict(crop_data[features]), 0)
-    return crop_data.sort_values("predicted_yield", ascending=False).head(10).reset_index(drop=True)
+    # Keep the EcoCrop-selected candidate set intact; revenue ranking happens later.
+    return crop_data.reset_index(drop=True)
 
 
 def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
@@ -187,7 +188,7 @@ def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
         ["estimated_revenue_rm", "overall_score"],
         ascending=[False, False],
         na_position="last",
-    ).head(10).reset_index(drop=True)
+    ).reset_index(drop=True)
 
 
 def combined_dss_MY(state, district, hectares, features_soil=None, features_weather=None):
@@ -205,7 +206,9 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
             "mean_max_temp_c": weather.get("avg_temp_max"),
             "annual_rainfall_mm": weather.get("total_rainfall"),
         }
-    ranked_crops = get_ranked_suitability_MY(district, features_soil, features_weather)
+    ranked_crops = get_ranked_suitability_MY(
+        district, features_soil, features_weather
+    ).head(10).copy()
     yields = predict_yield_MY(ranked_crops, state, district, features_weather)
     return get_yield_prices_ranked(yields, hectares)
 

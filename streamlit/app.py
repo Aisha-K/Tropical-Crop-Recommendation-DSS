@@ -11,7 +11,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from predict import combined_dss_MY
+from predict import combined_dss_MY, load_eco_suitability_data
 
 
 st.set_page_config(
@@ -126,6 +126,15 @@ if results is not None and not results.empty:
         "price": "Price (RM/kg)",
         "estimated_revenue_rm": "Estimated revenue (RM)",
     })
+    if "Scientific name" in display.columns:
+        scientific_names = (
+            load_eco_suitability_data()
+            .drop_duplicates("crop_species")
+            .set_index("crop_species")["ScientificName"]
+        )
+        display["Scientific name"] = display["Crop"].map(scientific_names).fillna(
+            display["Scientific name"]
+        )
     columns = [
         column for column in [
             "Crop", "Scientific name", "Eco score", "Predicted yield (t/ha)",
