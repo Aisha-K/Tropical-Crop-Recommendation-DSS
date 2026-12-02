@@ -18,7 +18,7 @@ def remove_extreme_yield_outliers(
 	frame: pd.DataFrame,
 	yield_col: str = "yield",
 	crop_col: str = "crop_species",
-	iqr_multiplier: float = 3.0,
+	iqr_multiplier: float = 4.0,
 	min_group_size: int = 4,
 ) -> pd.DataFrame:
 	"""Remove extreme yield values using per-crop Tukey fences.
@@ -60,6 +60,42 @@ def remove_extreme_yield_outliers(
 	return frame.loc[keep].copy()
 
 
+def remove_yield_outliers_by_species(
+	frame: pd.DataFrame,
+	yield_col: str = "yield",
+	crop_col: str = "crop_species",
+	iqr_multiplier: float = 3.0,
+	min_group_size: int = 4,
+) -> pd.DataFrame:
+	"""Remove yield outliers using separate IQR bounds for each crop species."""
+	if iqr_multiplier < 0:
+		raise ValueError("iqr_multiplier must be non-negative")
+	if min_group_size < 1:
+		raise ValueError("min_group_size must be at least 1")
+	if crop_col not in frame.columns:
+		raise KeyError(f"Crop species column {crop_col!r} is missing")
+	if yield_col not in frame.columns:
+		raise KeyError(f"Yield column {yield_col!r} is missing")
+
+	yields = pd.to_numeric(frame[yield_col], errors="coerce")
+	grouped = yields.groupby(frame[crop_col], dropna=False)
+	q1 = grouped.transform(lambda values: values.quantile(0.25))
+	q3 = grouped.transform(lambda values: values.quantile(0.75))
+	iqr = q3 - q1
+	group_sizes = grouped.transform("count")
+
+	within_species_bounds = yields.ge(q1 - iqr_multiplier * iqr) & yields.le(
+		q3 + iqr_multiplier * iqr
+	)
+	keep = group_sizes.lt(min_group_size) | within_species_bounds | yields.isna()
+	
+	# removed = frame.loc[~keep][["crop_species","yield"]]
+	# if not removed.empty:
+	# 	print(removed.to_string(index=True))
+
+	return frame.loc[keep].copy()
+
+
 
 
 def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -> Tuple[pd.DataFrame, Optional[pd.Series]]:
@@ -71,7 +107,10 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 
 	print(f"Loaded {len(frame)} rows from {csv_path}")
 	if target_col == "yield" and "crop_species" in frame.columns:
-		frame = remove_extreme_yield_outliers(frame, yield_col=target_col, iqr_multiplier=4.0, min_group_size=4)
+		frame = remove_yield_outliers_by_species(
+			frame, yield_col=target_col, crop_col="crop_species",
+			iqr_multiplier=10, min_group_size=4,
+		)
 
 	print(f"After removing extreme yield outliers, {len(frame)} rows remain.")
 

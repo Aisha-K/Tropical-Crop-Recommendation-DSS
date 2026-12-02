@@ -35,67 +35,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DATA_DIR = PROJECT_ROOT / "data" / "model"
 
 
-def test_ecocrop_ranking(ecocrop_df):
-    farmer_inputs = {
-        "mean_min_temp_c": 23.0,
-        "mean_max_temp_c": 32.0,
-        "annual_rainfall_mm": 2400,
-        "soil_ph": 5.8,
-        "fertility": None,
-        "salinity": None,
-    }
-
-    ranked_crops = rank_crops(
-        ecocrop_df=ecocrop_df,
-        inputs=farmer_inputs,
-    )
-
-    print(
-        ranked_crops[
-            [
-                "rank",
-                "crop_name",
-                "scientific_name",
-                "overall_score",
-                "temperature_score",
-                "rainfall_score",
-                "ph_score",
-                "status",
-                "limiting_factors",
-            ]
-        ].head(20)
-    )
-        
-    farmer_inputs = {
-        "mean_min_temp_c": 23.0,
-        "mean_max_temp_c": 32.0,
-        "annual_rainfall_mm": 2400,
-        "soil_ph": 5.8,
-        "fertility": None,
-        "salinity": None,
-    }
-
-    ranked_crops = rank_crops(
-        ecocrop_df=ecocrop_df,
-        inputs=farmer_inputs,
-    )
-
-    print(
-        ranked_crops[
-            [
-                "rank",
-                "crop_name",
-                "scientific_name",
-                "overall_score",
-                "temperature_score",
-                "rainfall_score",
-                "ph_score",
-                "status",
-                "limiting_factors",
-            ]
-        ].head(20)
-    )
-
 def print_crop_specific_results(results, y_train, X_train):
     print(results)
     results["baseline_pred"] = predict_crop_mean_baseline(
@@ -452,7 +391,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     #     # inverse_func=np.expm1
     # )
 
-    catboost_model_cloneable = CloneableCatBoostRegressor(
+    catboost_model_ensemble = CloneableCatBoostRegressor(
         iterations=500, #500, 1000
         learning_rate=0.05, # 0.03, 1
         depth=8, # 4, 6, 8
@@ -463,15 +402,15 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         cat_features=cat_features_i
     )
 
-    # catboost_model = CloneableCatBoostRegressor(
-    #     iterations=500, #500, 1000
-    #     learning_rate=0.05, # 0.03, 1
-    #     depth=8, # 4, 6, 8
-    #     #l2_leaf_reg=5, #3,5,10
-    #     loss_function="RMSE",
-    #     verbose=0,
-    #     random_seed=42,
-    # )
+    catboost_model = CloneableCatBoostRegressor(
+        iterations=500, #500, 1000
+        learning_rate=0.05, # 0.03, 1
+        depth=8, # 4, 6, 8
+        #l2_leaf_reg=5, #3,5,10
+        loss_function="RMSE",
+        verbose=0,
+        random_seed=42,
+    )
 
     # 6. LightGBM
     lightgbm_model = TransformedTargetRegressor(
@@ -511,7 +450,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
 
     ensemble = VotingRegressor(
         estimators=[
-            ("catboost_e", catboost_model_cloneable),
+            ("catboost_e", catboost_model_ensemble),
             ("linear", linear_model),
             ("LightGBM", lightgbm_model),
         ],
@@ -520,17 +459,17 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     )
 
     models = {
-        "Ensemble": ensemble, #0.43
-        "Linear Regression": linear_model, #0.39
-        #"Ridge Regression": ridge_model,
+        #"Ensemble": ensemble, 
+        "Linear Regression": linear_model,
+        "Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
         #"Extra Trees Regressor": extra_trees_model,
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        "XGBoost": xgboost_model, #0.37
-        "LightGBM": lightgbm_model, #0.39, no geo vars
-        "CatBoost": catboost_model_cloneable #0.4
+        #"XGBoost": xgboost_model, 
+        "LightGBM": lightgbm_model, 
+        "CatBoost": catboost_model 
     }
 
     return models
@@ -679,6 +618,12 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
                 model_fold_importances.append(fold_importance)
 
             predictions = fold_results["predictions"]
+            baseline_predictions = predict_crop_mean_baseline(
+                X_train, y_train, X_validation
+            )
+            baseline_mae = mean_absolute_error(y_validation, baseline_predictions)
+            baseline_rmse = mean_squared_error(y_validation, baseline_predictions) ** 0.5
+            baseline_r2 = r2_score(y_validation, baseline_predictions)
             metrics = {
                 "Evaluation set": evaluation_set,
                 "Model": model_name,
@@ -691,12 +636,27 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
                 ) ** 0.5,
                 "R2": r2_score(predictions["actual"], predictions["y_pred"]),
                 "R2_std": np.nan,
+                "Baseline_MAE": baseline_mae,
+                "Baseline_RMSE": baseline_rmse,
+                "Baseline_R2": baseline_r2,
+                "MAE_improvement_pct": (
+                    100 * (baseline_mae - mean_absolute_error(
+                        predictions["actual"], predictions["y_pred"]
+                    )) / baseline_mae if baseline_mae else np.nan
+                ),
+                "RMSE_improvement_pct": (
+                    100 * (baseline_rmse - mean_squared_error(
+                        predictions["actual"], predictions["y_pred"]
+                    ) ** 0.5) / baseline_rmse if baseline_rmse else np.nan
+                ),
             }
             model_fold_rows.append(metrics)
             print(
                 f"Fold {fold_number} (train {metrics['Training years']}, "
                 f"validate {validation_year}): MAE={metrics['MAE']:.4f}, "
-                f"RMSE={metrics['RMSE']:.4f}, R²={metrics['R2']:.4f}"
+                f"RMSE={metrics['RMSE']:.4f}, R²={metrics['R2']:.4f}; "
+                f"baseline MAE={baseline_mae:.4f}, RMSE={baseline_rmse:.4f}, "
+                f"R²={baseline_r2:.4f}"
             )
 
         fold_metrics = pd.DataFrame(model_fold_rows)
@@ -710,11 +670,25 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
             "RMSE": fold_metrics["RMSE"].mean(),
             "R2": fold_metrics["R2"].mean(),
             "R2_std": fold_metrics["R2"].std(),
+            "Baseline_MAE": fold_metrics["Baseline_MAE"].mean(),
+            "Baseline_RMSE": fold_metrics["Baseline_RMSE"].mean(),
+            "Baseline_R2": fold_metrics["Baseline_R2"].mean(),
+            "Baseline_R2_std": fold_metrics["Baseline_R2"].std(),
+            "MAE_improvement_pct": fold_metrics["MAE_improvement_pct"].mean(),
+            "RMSE_improvement_pct": fold_metrics["RMSE_improvement_pct"].mean(),
         }
         print(
             f"Average across 4 folds for {model_name}: "
             f"MAE={average_row['MAE']:.4f}, RMSE={average_row['RMSE']:.4f}, "
             f"R²={average_row['R2']:.4f} ± {average_row['R2_std']:.4f}"
+        )
+        print(
+            f"Mean baseline across 4 folds: MAE={average_row['Baseline_MAE']:.4f}, "
+            f"RMSE={average_row['Baseline_RMSE']:.4f}, "
+            f"R²={average_row['Baseline_R2']:.4f} ± "
+            f"{average_row['Baseline_R2_std']:.4f}; "
+            f"AI improvement: MAE={average_row['MAE_improvement_pct']:.2f}%, "
+            f"RMSE={average_row['RMSE_improvement_pct']:.2f}%"
         )
         fold_rows.extend(model_fold_rows)
         fold_rows.append(average_row)
@@ -755,11 +729,11 @@ def main() -> None:
     # features
     categorical_features = [ "crop_species", "crop_type", "district","state"]
     numerical_features = [
-        # 'temperature_range',
-        # 'avg_temp_max',
-        # 'avg_temp_min',
-        # "diff_from_maxtmp",
-        # "diff_from_mintmp"
+        'temperature_range',
+        'avg_temp_max',
+        'avg_temp_min',
+        "diff_from_maxtmp",
+        "diff_from_mintmp"
     ]
 
     #limit columns in X to only those in categorical_features and numerical_features
@@ -883,7 +857,7 @@ def main() -> None:
     )
     print(f"Saved four-fold temporal evaluation results to {temporal_results_path}")
 
-    temporal_importance_path = PROJECT_ROOT / "models" / "temporal_feature_importance_4fold.csv"
+    temporal_importance_path = PROJECT_ROOT/ "data" / "models" / "temporal_feature_importance_4fold.csv"
     combined_importances = pd.concat(temporal_feature_importances, ignore_index=True)
     combined_importances["importance"] = combined_importances["importance"].round(6)
     combined_importances.to_csv(temporal_importance_path, index=False)
