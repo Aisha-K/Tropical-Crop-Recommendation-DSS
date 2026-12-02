@@ -184,11 +184,30 @@ def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
     yield_df = yield_df.merge(price_df, on="crop_species", how="left")
     yield_df["price_per_hectare"] = yield_df["price"] * 1000 * yield_df["yield"]
     yield_df["estimated_revenue_rm"] = yield_df["price"] * 1000 * yield_df["total_yield_tonnes"]
+
+    def min_max_normalize(values: pd.Series) -> pd.Series:
+        values = pd.to_numeric(values, errors="coerce")
+        minimum = values.min()
+        maximum = values.max()
+        if pd.isna(minimum) or pd.isna(maximum):
+            return pd.Series(0.0, index=values.index)
+        if maximum == minimum:
+            return pd.Series(0.5, index=values.index)
+        return (values - minimum) / (maximum - minimum)
+
+    yield_df["ecocrop_score_normalized"] = min_max_normalize(
+        yield_df["overall_score"]
+    ).fillna(0.0)
+    yield_df["revenue_normalized"] = min_max_normalize(
+        yield_df["estimated_revenue_rm"]
+    ).fillna(0.0)
+    yield_df["composite_score"] = (
+        0.5 * yield_df["ecocrop_score_normalized"]
+        + 0.5 * yield_df["revenue_normalized"]
+    )
     return yield_df.sort_values(
-        ["estimated_revenue_rm", "overall_score"],
-        ascending=[False, False],
-        na_position="last",
-    ).reset_index(drop=True)
+        "composite_score", ascending=False, na_position="last"
+    ).head(10).reset_index(drop=True)
 
 
 def combined_dss_MY(state, district, hectares, features_soil=None, features_weather=None):
@@ -208,7 +227,7 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
         }
     ranked_crops = get_ranked_suitability_MY(
         district, features_soil, features_weather
-    ).head(10).copy()
+    )
     yields = predict_yield_MY(ranked_crops, state, district, features_weather)
     return get_yield_prices_ranked(yields, hectares)
 
@@ -232,7 +251,7 @@ def combined_dss_adv(
         "fertility": soil_features["fertility"],
         "salinity": soil_features["salinity"],
     }
-    top_suitable = rank_crops(load_eco_suitability_data(), suitability_inputs).head(10)
+    top_suitable = rank_crops(load_eco_suitability_data(), suitability_inputs)
     top_suitable["crop_species"] = top_suitable["crop_name"]
 
     yield_predictions = predict_yield_adv(top_suitable, weather_features, soil_features)

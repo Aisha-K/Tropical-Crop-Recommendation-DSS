@@ -107,23 +107,37 @@ results = st.session_state.get("advanced_results")
 if results is not None:
     st.divider()
     lat, lon = st.session_state.get("advanced_coordinates", (latitude, longitude))
-    st.subheader("Top 10 crops by estimated revenue")
+    st.subheader("Top 10 crops by composite score")
     st.caption(f"Coordinates entered: {lat:.4f}, {lon:.4f}")
+    display_results = results.rename(columns={
+        "crop_species": "Crop",
+        "ScientificName": "Scientific name",
+        "overall_score": "Eco score",
+        "predicted_yield_t_ha": "Predicted yield (t/ha)",
+        "price": "Price (RM/kg)",
+        "estimated_revenue_rm": "Estimated revenue (RM)",
+        "farm_yield_tonnes": "Farm yield (tonnes)",
+    }).copy()
+    display_results["Composite score (0–100)"] = results["composite_score"] * 100
     st.dataframe(
-        results.rename(columns={
-            "crop_species": "Crop",
-            "ScientificName": "Scientific name",
-            "overall_score": "Eco score",
-            "predicted_yield_t_ha": "Predicted yield (t/ha)",
-            "price": "Price (RM/kg)",
-            "estimated_revenue_rm": "Estimated revenue (RM)",
-            "farm_yield_tonnes": "Farm yield (tonnes)",
-        })[["Crop", "Scientific name","Eco score" ,"Predicted yield (t/ha)", "Farm yield (tonnes)", "Estimated revenue (RM)"]],
+        display_results[[
+            "Crop", "Scientific name", "Eco score",
+            "Composite score (0–100)", "Predicted yield (t/ha)",
+            "Farm yield (tonnes)", "Estimated revenue (RM)",
+        ]],
         use_container_width=True,
         hide_index=True,
         column_config={
+            "Eco score": st.column_config.NumberColumn(format="%.1f"),
+            "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
             "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.2f"),
             "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
     )
+
+st.caption(
+    "Composite score = 50% normalized EcoCrop suitability score + "
+    "50% normalized estimated revenue. Both components are min-max scaled "
+    "across the evaluated crops before combining."
+)

@@ -126,6 +126,7 @@ if results is not None and not results.empty:
         "price": "Price (RM/kg)",
         "estimated_revenue_rm": "Estimated revenue (RM)",
     })
+    display["Composite score (0–100)"] = results["composite_score"] * 100
     if "Scientific name" in display.columns:
         scientific_names = (
             load_eco_suitability_data()
@@ -137,14 +138,15 @@ if results is not None and not results.empty:
         )
     columns = [
         column for column in [
-            "Crop", "Scientific name", "Eco score", "Predicted yield (t/ha)",
+            "Crop", "Scientific name", "Eco score", "Composite score (0–100)", "Predicted yield (t/ha)",
             "Farm yield (tonnes)", "Price (RM/kg)", "Estimated revenue (RM)",
         ] if column in display.columns
     ]
     st.dataframe(
         display[columns], use_container_width=True, hide_index=True,
         column_config={
-            "EcoCrop score": st.column_config.NumberColumn(format="%.1f"),
+            "Eco score": st.column_config.NumberColumn(format="%.1f"),
+            "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
             "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.2f"),
             "Price (RM/kg)": st.column_config.NumberColumn(format="RM %.2f"),
@@ -154,3 +156,9 @@ if results is not None and not results.empty:
     st.caption("Revenue is an estimate based on the available crop price data and predicted yield.")
 elif results is None:
     st.info("Enter your farm details above to get started.")
+
+st.caption(
+    "Composite score = 50% normalized EcoCrop suitability score + "
+    "50% normalized estimated revenue. Both components are min-max scaled "
+    "across the evaluated crops before combining."
+)
