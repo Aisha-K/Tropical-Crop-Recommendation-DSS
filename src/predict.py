@@ -148,6 +148,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
     crop_data["avg_temp_max"] = weather_features["avg_temp_max"]
     crop_data["avg_temp_min"] = weather_features["avg_temp_min"]
     crop_data["total_rainfall"] = weather_features["total_rainfall"]
+    crop_data["pH"] = soil_features["pH"] * 10
     for feature in ("soc", "cec", "nitrogen", "clay"):
         crop_data[feature] = soil_features[feature]
     crop_data["temperature_range"] = crop_data["avg_temp_max"] - crop_data["avg_temp_min"]
@@ -159,7 +160,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
 
     features = [
         "crop_species", "state", "crop_type", "temperature_range", "avg_temp_max",
-        "avg_temp_min", "diff_from_maxtmp", "diff_from_mintmp", "ph_diff",
+        "avg_temp_min", "diff_from_maxtmp", "diff_from_mintmp", "ph_diff", "pH",
         "soc", "cec", "nitrogen", "clay", "total_rainfall",
     ]
     crop_data["predicted_yield"] = np.maximum(load_advanced_yield_model().predict(crop_data[features]), 0)

@@ -120,7 +120,7 @@ if results is not None and not results.empty:
     display = results.rename(columns={
         "crop_species": "Crop",
         "scientific_name": "Scientific name",
-        "overall_score": "EcoCrop score",
+        "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
         "farm_yield_tonnes": "Farm yield (tonnes)",
         "price": "Price (RM/kg)",
@@ -128,7 +128,7 @@ if results is not None and not results.empty:
     })
     columns = [
         column for column in [
-            "Crop", "Scientific name", "EcoCrop score", "Predicted yield (t/ha)",
+            "Crop", "Scientific name", "Eco score", "Predicted yield (t/ha)",
             "Farm yield (tonnes)", "Price (RM/kg)", "Estimated revenue (RM)",
         ] if column in display.columns
     ]

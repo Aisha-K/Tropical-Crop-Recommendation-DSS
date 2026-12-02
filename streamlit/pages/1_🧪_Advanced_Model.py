@@ -113,10 +113,12 @@ if results is not None:
         results.rename(columns={
             "crop_species": "Crop",
             "ScientificName": "Scientific name",
+            "overall_score": "Eco score",
             "predicted_yield_t_ha": "Predicted yield (t/ha)",
+            "price": "Price (RM/kg)",
             "estimated_revenue_rm": "Estimated revenue (RM)",
             "farm_yield_tonnes": "Farm yield (tonnes)",
-        })[["Crop", "Scientific name", "Predicted yield (t/ha)", "Farm yield (tonnes)", "Estimated revenue (RM)"]],
+        })[["Crop", "Scientific name","Eco score" ,"Predicted yield (t/ha)", "Farm yield (tonnes)", "Estimated revenue (RM)"]],
         use_container_width=True,
         hide_index=True,
         column_config={

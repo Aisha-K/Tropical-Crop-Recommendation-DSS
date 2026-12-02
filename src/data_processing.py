@@ -175,7 +175,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         "groundnuts": ["Arachis hypogaea"], 
         "petai":["Parkia speciosa"],
         "salak":["Salacca zalacca"],
-        "fragrant_lemon_grass":["Cymbopogon excavatus"],
+        "lemon grass":["Cymbopogon excavatus"],
         "bitter_gourd":["Momordica charantia"],
         "pumpkin":["Cucurbita moschata"],
         "radish":["Raphanus sativus"],

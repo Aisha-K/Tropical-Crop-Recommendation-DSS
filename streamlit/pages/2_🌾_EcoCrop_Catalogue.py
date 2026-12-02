@@ -18,7 +18,7 @@ st.title("🌾 EcoCrop catalogue")
 st.caption("Browse the crop requirements used by the suitability model.")
 
 eco_df = load_eco_suitability_data()
-columns = ["crop_species", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX", "SAL", "FER"]
+columns = ["crop_species", "crop_type", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX", "SAL", "FER"]
 display_df = eco_df[columns].copy()
 
 search = st.text_input("Search crops", placeholder="Type a crop or scientific name")
