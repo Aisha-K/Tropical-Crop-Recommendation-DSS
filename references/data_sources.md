@@ -11,8 +11,8 @@ Additionally, three datasets are included in this repo and used by the program
 
 | Dataset / file | Role in the DSS | Source / publisher | Coverage (years) | Geography | Rows | Columns | Retrieved on | URL |
 |---|---|---|---:|---|---:|---:|---|---|
-| crops_district_area.csv | Yield prediction | OpenDOSM | 2017-2024 | Malaysia | 10555 | 6 | 2026-09-30 | [link](https://open.dosm.gov.my/data-catalogue/crops_district_area) |
-| crops_district_production.csv | Yield prediction | OpenDOSM | 2017-2024 | Malaysia | 11002 | 6 | 2026-09-30 | [link](https://open.dosm.gov.my/data-catalogue/crops_district_production) |
+| crops_district_area.csv | Yield prediction | OpenDOSM | 2017-2024 | Malaysia | 10555 | 6 | 2026-12-01 | [link](https://open.dosm.gov.my/data-catalogue/crops_district_area) |
+| crops_district_production.csv | Yield prediction | OpenDOSM | 2017-2024 | Malaysia | 11002 | 6 | 2026-12-01 | [link](https://open.dosm.gov.my/data-catalogue/crops_district_production) |
 | DATA HARGA KOMODITI PILIHAN | ROI calculation | FAMA | 2015-2026 | Malaysia | - | - | 2026-01-06 | [link](https://www.fama.gov.my/maklumat-harga-agromakanan-terpilih) |
 | EcoCrop_DB.csv | [Suitability] | FAE | NA | NA | 2568 | [fill in] | 2026-09-30 |[link](https://github.com/OpenCLIM/ecocrop/blob/main/EcoCrop_DB.csv) |
 | malaysia.district.geoson | [Climate] | NA | NA | NA | - | - | 2026-10-17 |[link](https://github.com/mptwaktusolat/jakim.geojson/blob/master/malaysia.district.geojson) |
@@ -50,7 +50,7 @@ Running the data_processing.py  creates the processed datasets. Train.py will st
 | yield |  | hectares/tonne | [fill in] | [fill in] | [yes] |
 
 
-#### Dataset 1: Preparation and transformations
+## Key Preparation and transformations
 
 - **Source file format:** [fill in]
 - **Cleaning / filtering performed:** [fill in]

@@ -173,7 +173,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         "coffee": ["Coffea liberica"], #multiple species grown in malaysia, choose one
         "roselle": ["Hibiscus sabdariffa var. sabdariffa"],  # probably
         "groundnuts": ["Arachis hypogaea"], 
-        "petai":["Parkia speciosa"],
+        #"petai":["Parkia speciosa"],
         "salak":["Salacca zalacca"],
         "lemon grass":["Cymbopogon excavatus"],
         "bitter_gourd":["Momordica charantia"],

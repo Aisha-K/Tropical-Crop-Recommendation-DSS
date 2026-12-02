@@ -11,7 +11,7 @@ import time
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 DISTRICT_MAP_FILE = RAW_DATA_DIR / "malaysia.district.geojson"
-
+PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
 
 def get_lat_long_per_district(district_map: geoJSON) -> pd.DataFrame:
     """Extract the latitude and longitude for each district from a GeoJSON object."""
@@ -230,7 +230,7 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
     with DISTRICT_MAP_FILE.open(encoding="utf-8") as district_map_file:
         district_map = json.load(district_map_file)
     lat_long_df = get_lat_long_per_district(district_map)
-    lat_long_df.to_csv("district_lat_long_cleaned.csv", index=False)
+    lat_long_df.to_csv(PROCESSED_DATA_DIR / "district_lat_long_cleaned.csv", index=False)
 
     if start_batch_one != -1:
         # make API requests toget climate data for each district

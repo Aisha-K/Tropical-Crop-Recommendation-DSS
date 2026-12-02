@@ -35,6 +35,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DATA_DIR = PROJECT_ROOT / "data" / "model"
 
 
+def mean_normalized_rmse(y_true, y_pred):
+    """Return RMSE divided by the mean observed target (dimensionless ratio)."""
+    actual = np.asarray(y_true, dtype=float).ravel()
+    mean_actual = np.nanmean(actual)
+    if not np.isfinite(mean_actual) or mean_actual == 0:
+        return np.nan
+    return mean_squared_error(actual, np.asarray(y_pred, dtype=float).ravel()) ** 0.5 / mean_actual
+
+
 def print_crop_specific_results(results, y_train, X_train):
     print(results)
     results["baseline_pred"] = predict_crop_mean_baseline(
@@ -130,6 +139,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     # Evaluate model
     mae = mean_absolute_error(y_test, predictions)
     rmse = mean_squared_error(y_test, predictions) ** 0.5
+    nrmse = mean_normalized_rmse(y_test, predictions)
     r2 = r2_score(y_test, predictions)
 
     # Store results
@@ -137,6 +147,7 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
         "model": type(model).__name__,
         "MAE": mae,
         "RMSE": rmse,
+        "NRMSE": nrmse,
         "R2": r2,
         "predictions": pd.DataFrame({
             "crop_species": X_test["crop_species"].to_numpy(),
@@ -459,7 +470,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     )
 
     models = {
-        "Ensemble": ensemble, 
+        #"Ensemble": ensemble, 
         "Linear Regression": linear_model,
         #"Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
@@ -535,6 +546,7 @@ def perform_5_fold_eval(models_list, X, y, kf):
         oof_results = pd.concat(oof_predictions, ignore_index=True)
         ai_mae = mean_absolute_error(oof_results["actual"], oof_results["y_pred"])
         ai_rmse = mean_squared_error(oof_results["actual"], oof_results["y_pred"]) ** 0.5
+        ai_nrmse = mean_normalized_rmse(oof_results["actual"], oof_results["y_pred"])
         ai_r2 = r2_score(oof_results["actual"], oof_results["y_pred"])
         ai_r2_std = oof_results.groupby("fold").apply(
             lambda fold_results: r2_score(
@@ -542,34 +554,42 @@ def perform_5_fold_eval(models_list, X, y, kf):
             )).std()
         baseline_mae = mean_absolute_error(oof_results["actual"], oof_results["baseline_pred"])
         baseline_rmse = mean_squared_error(oof_results["actual"], oof_results["baseline_pred"]) ** 0.5
+        baseline_nrmse = mean_normalized_rmse(oof_results["actual"], oof_results["baseline_pred"])
         baseline_r2 = r2_score(oof_results["actual"], oof_results["baseline_pred"])
         mae_improvement = 100 * (baseline_mae - ai_mae) / baseline_mae if baseline_mae else np.nan
         rmse_improvement = 100 * (baseline_rmse - ai_rmse) / baseline_rmse if baseline_rmse else np.nan
+        nrmse_improvement = 100 * (baseline_nrmse - ai_nrmse) / baseline_nrmse if baseline_nrmse else np.nan
 
         results_5fold = {
             "Model": name,
             "MAE": ai_mae,
             "RMSE": ai_rmse,
+            "NRMSE": ai_nrmse,
             "R2": ai_r2,
             "R2_std": ai_r2_std,
             "Baseline_MAE": baseline_mae,
             "Baseline_RMSE": baseline_rmse,
+            "Baseline_NRMSE": baseline_nrmse,
             "Baseline_R2": baseline_r2,
             "MAE_improvement_pct": mae_improvement,
             "RMSE_improvement_pct": rmse_improvement,
+            "NRMSE_improvement_pct": nrmse_improvement,
         }
 
         print(f"Results for {name} (out-of-fold):")
         print(f"Model: {results_5fold['Model']}")
         print(f"MAE:  {results_5fold['MAE']:.4f}")
         print(f"RMSE: {results_5fold['RMSE']:.4f}")
+        print(f"Mean-normalized RMSE: {results_5fold['NRMSE']:.4f}")
         print(f"R²: {results_5fold['R2']:.4f} ± {results_5fold['R2_std']:.4f}")
         print("Crop-mean baseline (out-of-fold):")
         print(f"MAE:  {baseline_mae:.4f}")
         print(f"RMSE: {baseline_rmse:.4f}")
+        print(f"Mean-normalized RMSE: {baseline_nrmse:.4f}")
         print(f"R²:   {baseline_r2:.4f}")
         print(f"AI MAE improvement over baseline:  {mae_improvement:.2f}%")
         print(f"AI RMSE improvement over baseline: {rmse_improvement:.2f}%")
+        print(f"AI NRMSE improvement over baseline: {nrmse_improvement:.2f}%")
 
         results_df = pd.concat([results_df, pd.DataFrame( [results_5fold]) ], ignore_index=True)
 
@@ -623,21 +643,29 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
             )
             baseline_mae = mean_absolute_error(y_validation, baseline_predictions)
             baseline_rmse = mean_squared_error(y_validation, baseline_predictions) ** 0.5
+            model_nrmse = mean_normalized_rmse(
+                predictions["actual"], predictions["y_pred"]
+            )
+            baseline_nrmse = mean_normalized_rmse(y_validation, baseline_predictions)
             baseline_r2 = r2_score(y_validation, baseline_predictions)
+            model_mae = mean_absolute_error(predictions["actual"], predictions["y_pred"])
+            model_rmse = mean_squared_error(
+                predictions["actual"], predictions["y_pred"]
+            ) ** 0.5
             metrics = {
                 "Evaluation set": evaluation_set,
                 "Model": model_name,
                 "Fold": fold_number,
                 "Training years": f"{min(training_years)}-{max(training_years)}",
                 "Validation year": validation_year,
-                "MAE": mean_absolute_error(predictions["actual"], predictions["y_pred"]),
-                "RMSE": mean_squared_error(
-                    predictions["actual"], predictions["y_pred"]
-                ) ** 0.5,
+                "MAE": model_mae,
+                "RMSE": model_rmse,
+                "NRMSE": model_nrmse,
                 "R2": r2_score(predictions["actual"], predictions["y_pred"]),
                 "R2_std": np.nan,
                 "Baseline_MAE": baseline_mae,
                 "Baseline_RMSE": baseline_rmse,
+                "Baseline_NRMSE": baseline_nrmse,
                 "Baseline_R2": baseline_r2,
                 "MAE_improvement_pct": (
                     100 * (baseline_mae - mean_absolute_error(
@@ -645,9 +673,12 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
                     )) / baseline_mae if baseline_mae else np.nan
                 ),
                 "RMSE_improvement_pct": (
-                    100 * (baseline_rmse - mean_squared_error(
-                        predictions["actual"], predictions["y_pred"]
-                    ) ** 0.5) / baseline_rmse if baseline_rmse else np.nan
+                    100 * (baseline_rmse - model_rmse) / baseline_rmse
+                    if baseline_rmse else np.nan
+                ),
+                "NRMSE_improvement_pct": (
+                    100 * (baseline_nrmse - model_nrmse) / baseline_nrmse
+                    if baseline_nrmse else np.nan
                 ),
             }
             model_fold_rows.append(metrics)
@@ -655,7 +686,8 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
                 f"Fold {fold_number} (train {metrics['Training years']}, "
                 f"validate {validation_year}): MAE={metrics['MAE']:.4f}, "
                 f"RMSE={metrics['RMSE']:.4f}, R²={metrics['R2']:.4f}; "
-                f"baseline MAE={baseline_mae:.4f}, RMSE={baseline_rmse:.4f}, "
+                f"NRMSE={metrics['NRMSE']:.4f}; baseline MAE={baseline_mae:.4f}, "
+                f"RMSE={baseline_rmse:.4f}, NRMSE={baseline_nrmse:.4f}, "
                 f"R²={baseline_r2:.4f}"
             )
 
@@ -668,27 +700,33 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
             "Validation year": "2021-2024",
             "MAE": fold_metrics["MAE"].mean(),
             "RMSE": fold_metrics["RMSE"].mean(),
+            "NRMSE": fold_metrics["NRMSE"].mean(),
             "R2": fold_metrics["R2"].mean(),
             "R2_std": fold_metrics["R2"].std(),
             "Baseline_MAE": fold_metrics["Baseline_MAE"].mean(),
             "Baseline_RMSE": fold_metrics["Baseline_RMSE"].mean(),
+            "Baseline_NRMSE": fold_metrics["Baseline_NRMSE"].mean(),
             "Baseline_R2": fold_metrics["Baseline_R2"].mean(),
             "Baseline_R2_std": fold_metrics["Baseline_R2"].std(),
             "MAE_improvement_pct": fold_metrics["MAE_improvement_pct"].mean(),
             "RMSE_improvement_pct": fold_metrics["RMSE_improvement_pct"].mean(),
+            "NRMSE_improvement_pct": fold_metrics["NRMSE_improvement_pct"].mean(),
         }
         print(
             f"Average across 4 folds for {model_name}: "
             f"MAE={average_row['MAE']:.4f}, RMSE={average_row['RMSE']:.4f}, "
+            f"NRMSE={average_row['NRMSE']:.4f}, "
             f"R²={average_row['R2']:.4f} ± {average_row['R2_std']:.4f}"
         )
         print(
             f"Mean baseline across 4 folds: MAE={average_row['Baseline_MAE']:.4f}, "
             f"RMSE={average_row['Baseline_RMSE']:.4f}, "
+            f"NRMSE={average_row['Baseline_NRMSE']:.4f}, "
             f"R²={average_row['Baseline_R2']:.4f} ± "
             f"{average_row['Baseline_R2_std']:.4f}; "
             f"AI improvement: MAE={average_row['MAE_improvement_pct']:.2f}%, "
-            f"RMSE={average_row['RMSE_improvement_pct']:.2f}%"
+            f"RMSE={average_row['RMSE_improvement_pct']:.2f}%, "
+            f"NRMSE={average_row['NRMSE_improvement_pct']:.2f}%"
         )
         fold_rows.extend(model_fold_rows)
         fold_rows.append(average_row)
@@ -724,6 +762,7 @@ def test_models( X, y, model_name ,
         results_df, feature_importance, temporal_results, temporal_feature_importances):
 
     years = X["year"].copy()
+    X = X.drop(columns=["year"])
 
     # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
     kf = KFold(
@@ -766,17 +805,17 @@ def main() -> None:
     temporal_results = []
     temporal_feature_importances = []
 
-    # Model 1---------
-    # features
-    categorical_features = [ "crop_species", "crop_type", "district","state"]
-    numerical_features = [
-    ]
+    # get features and target data
+    X_orig, y = load_yield_data_features()
 
-   # get features and target data
-    X, y = load_yield_data_features()
+    #----------------------------------- first model: simple Malaysian (MY)
+    # features
+    print("First model: Malaysian model")
+    categorical_features = [ "crop_species", "crop_type", "district","state"]
+    numerical_features = []
 
     #limit columns in X to only those in categorical_features and numerical_features
-    X = X[categorical_features + numerical_features + ["year"]]
+    X = X_orig[categorical_features + numerical_features + ['year']]
 
 
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features, 
@@ -784,28 +823,29 @@ def main() -> None:
 
     #save final models (ensemble for geo model)
     catboost_model = CatBoostRegressor(
-        iterations=500, #500, 1000
-        learning_rate=0.05, # 0.03, 1
+        iterations=500, 
+        learning_rate=0.05, 
         depth=8, # 4, 6, 8
-        #l2_leaf_reg=5, #3,5,10
+        #l2_leaf_reg=5, 
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
         cat_features=categorical_features
     )
-        
+
+    X = X.drop(columns=["year"])
     model = catboost_model
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY.pkl")
-    print("Model saved: castboost_final_MY.pkl")
+    print("Model saved: CatBoost_final_MY.pkl")
 
-    #----------------------------------- second model
-    X, y = load_yield_data_features()
+    #----------------------------------- second model: advanced, general model
+    print("Second model: Adv general model") 
     
     # features
     categorical_features = [ "crop_species", "crop_type"]
     numerical_features = [
-        'temperature_range',
+       'temperature_range',
         'avg_temp_max',
         'avg_temp_min',
         "diff_from_maxtmp",
@@ -823,22 +863,30 @@ def main() -> None:
         #'shortwave_radiation_sum'
     ]
 
-    X = X[categorical_features + numerical_features + ["year"]]
+    X = X_orig[categorical_features + numerical_features + ['year'] ]
    
-
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features, 
                 results_df, feature_importance, temporal_results, temporal_feature_importances)
 
 
     #lightgbm model for soil + weather vars only
-    # model = 
-    
-    # model = model.fit(X, y)
-    # joblib.dump(model, MODEL_DATA_DIR / f"lightGBM_final_adv.pkl")
+    model = CatBoostRegressor(
+        iterations=500, 
+        learning_rate=0.05, 
+        depth=8, 
+        #l2_leaf_reg=5,
+        loss_function="RMSE",
+        verbose=0,
+        random_seed=42,
+        cat_features=categorical_features
+    )
 
-    #----------------------------------- third model
-    #adv MY model
-    X, y = load_yield_data_features()
+    X = X.drop(columns=["year"])
+    model = model.fit(X, y)
+    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_adv.pkl")
+
+    #----------------------------------- third model, advanced MY model
+    print("Third model: Advanced Malaysian model")
 
     # features
     categorical_features = [ "crop_species", "crop_type", "district","state"]
@@ -857,15 +905,30 @@ def main() -> None:
     ]
 
     #limit columns in X to only those in categorical_features and numerical_features
-    X = X[categorical_features + numerical_features+ ['year']]
+    X = X_orig[categorical_features + numerical_features + ['year']]
 
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced MY model",categorical_features, numerical_features, 
                 results_df, feature_importance, temporal_results, temporal_feature_importances)
 
 
     #save final best model
-    #TODO
+    model = CatBoostRegressor(
+        iterations=500, 
+        learning_rate=0.05, 
+        depth=8, 
+        #l2_leaf_reg=5, 
+        loss_function="RMSE",
+        verbose=0,
+        random_seed=42,
+        cat_features=categorical_features
+    )
 
+    X = X.drop(columns=["year"])
+    model = model.fit(X, y)
+    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY_adv.pkl")
+
+
+    #----------------------------------- output results
 
     # Save the accumulated five-fold outputs once after all model evaluations.
     results_path = MODEL_DATA_DIR / "eval_5fold.csv"

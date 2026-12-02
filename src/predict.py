@@ -11,7 +11,8 @@ ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "Light
 GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "CatBoost_final_MY.pkl"
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
-WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
+#WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
+DISTRICT_LAT_LONG_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "district_lat_long_cleaned.csv"
 
 @st.cache_resource
 def load_MY_yield_model():
@@ -26,10 +27,13 @@ def load_eco_suitability_data():
 def load_price_data():
     return pd.read_csv(PRICE_DF_PATH)
 
-@st.cache_resource
-def load_2027_weather_data():
-    return pd.read_csv(WEATHER_2027_PATH)
+# @st.cache_resource
+# def load_2027_weather_data():
+#     return pd.read_csv(WEATHER_2027_PATH)
 
+@st.cache_resource
+def load_district_lat_long():
+    return pd.read_csv(DISTRICT_LAT_LONG_PATH)
 
 @st.cache_resource
 def load_advanced_yield_model():
@@ -37,13 +41,14 @@ def load_advanced_yield_model():
 
     
 #annual rainfall and temp can be predicted, or averages used
-def get_weather_data_MY(district) -> dict:
-    df = load_2027_weather_data()
-    district_weather = df.loc[df["district"].astype(str).str.casefold() == str(district).casefold()]
-    if district_weather.empty:
-        raise ValueError(f"No weather data found for {district}.")
-    return district_weather.select_dtypes(include="number").mean().to_dict()
+def make_climate_api_call_MY(district) -> dict:
+    distr_df = load_district_lat_long()
+    lat = distr_df[distr_df["district"] == district]["latitude"].values[0]
+    long = distr_df[distr_df["district"] == district]["longitude"].values[0]
+    return make_climate_api_call(lat, long)
+    
 
+    
 def make_climate_api_call(lat, long):
     """Fetch a one-year climate-model ensemble summary for the given location."""
     url = "https://climate-api.open-meteo.com/v1/climate"
@@ -93,7 +98,7 @@ def get_ranked_suitability_MY(district: str, features_soil: dict | None = None, 
     """       
 
     if features_weather is None:
-        district_weather = get_weather_data_MY(district)
+        district_weather = make_climate_api_call_MY(district)
         features_weather = {
             "mean_min_temp_c": district_weather.get("avg_temp_min"),
             "mean_max_temp_c": district_weather.get("avg_temp_max"),
@@ -191,7 +196,7 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
     # prediction model.
 
     if features_weather is None:
-        weather = get_weather_data_MY(district)
+        weather = make_climate_api_call_MY(district)
         features_weather = {
             "avg_temp_max": weather.get("avg_temp_max"),
             "avg_temp_min": weather.get("avg_temp_min"),
