@@ -9,7 +9,7 @@ import train
 
 def main():
     #fetch data
-    fetch_climate_data.main(start_batch_two=-1)
+    fetch_climate_data.main(start_batch_two=-1) #may have too run in batches due to rate limit)
     fetch_climate_data.main(start_batch_one=-1)
     fetch_price_data.main()
     fetch_soil_data.main()

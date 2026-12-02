@@ -334,7 +334,8 @@ def main() -> None:
     )
 
     #join ecocrop suitability data
-    yield_with_climate_df =  yield_with_climate_df.merge(ecocrop_df_new,
+    yield_with_climate_df =  yield_with_climate_df.merge(
+        ecocrop_df_new.drop(columns="crop_type"),
         on = "crop_species",
         how = 'inner',
         sort  = False,

@@ -269,9 +269,9 @@ def build_2026_price_dataframe(workbook_path: Path) -> pd.DataFrame:
 def load_crop_types(crop_types_path: Path) -> set[str]:
     """Load canonical crop_type values from the cleaned crop count file."""
     crop_type_df = pd.read_csv(crop_types_path)
-    if "crop_type" not in crop_type_df.columns:
+    if "crop_species" not in crop_type_df.columns:
         raise ValueError(f"Expected a 'crop_type' column in {crop_types_path}")
-    return set(crop_type_df["crop_type"].dropna().astype(str).str.strip())
+    return set(crop_type_df["crop_species"].dropna().astype(str).str.strip())
 
 
 def translate_produce_names(
@@ -285,11 +285,11 @@ def translate_produce_names(
     translated["commodity_english"] = translated["commodity_english"].fillna(
         translated["commodity"]
     )
-    translated["crop_type"] = translated["commodity"].map(
+    translated["crop_species"] = translated["commodity"].map(
         lambda value: map_commodity_to_crop_type(value, crop_types)
     )
-    translated.loc[translated["crop_type"].notna(), "commodity_english"] = translated.loc[
-        translated["crop_type"].notna(), "crop_type"
+    translated.loc[translated["crop_species"].notna(), "commodity_english"] = translated.loc[
+        translated["crop_species"].notna(), "crop_species"
     ].str.replace("_", " ", regex=False)
     return translated
 
@@ -299,7 +299,7 @@ def filter_price_data_to_crop_types(
 ) -> pd.DataFrame:
     """Keep matching crop types with prices reported per kilogram only."""
     kg_prices = price_data[
-        price_data["crop_type"].isin(crop_types)
+        price_data["crop_species"].isin(crop_types)
         & price_data["unit"].astype(str).str.strip().str.casefold().eq("kg")
     ].copy()
     kg_prices["unit"] = "KG"
@@ -309,29 +309,29 @@ def filter_price_data_to_crop_types(
 def calculate_annual_average(price_data: pd.DataFrame) -> pd.DataFrame:
     """Average duplicate crop prices per month, then average across months."""
     monthly_averages = (
-        price_data.groupby(["crop_type", "unit", "month"], as_index=False)
+        price_data.groupby(["crop_species", "unit", "month"], as_index=False)
         .agg(
             monthly_average_price=("price", "mean"),
         )
     )
     annual_averages = (
-        monthly_averages.groupby(["crop_type", "unit"], as_index=False)
+        monthly_averages.groupby(["crop_species", "unit"], as_index=False)
         .agg(
             annual_average_price=("monthly_average_price", "mean"),
             months_included=("month", "nunique"),
         )
     )
     source_details = (
-        price_data.groupby(["crop_type", "unit"], as_index=False)
+        price_data.groupby(["crop_species", "unit"], as_index=False)
         .agg(
             source_names=("commodity", lambda names: "; ".join(sorted(names.unique()))),
             categories=("category", lambda categories: "; ".join(sorted(categories.unique()))),
         )
     )
     return (
-        annual_averages.merge(source_details, on=["crop_type", "unit"], how="left")
-        .assign(commodity_english=lambda frame: frame["crop_type"].str.replace("_", " ", regex=False))
-        .sort_values("crop_type")
+        annual_averages.merge(source_details, on=["crop_species", "unit"], how="left")
+        .assign(commodity_english=lambda frame: frame["crop_species"].str.replace("_", " ", regex=False))
+        .sort_values("crop_species")
         .reset_index(drop=True)
     )
 
@@ -350,7 +350,6 @@ def main() -> None:
     annual_averages = calculate_annual_average(matching_prices)
     save_price_dataframe(annual_averages, OUTPUT_PATH)
     print(f"Saved {len(annual_averages):,} annual average prices to {OUTPUT_PATH}")
-    print(annual_averages.head().to_string(index=False))
 
 
 if __name__ == "__main__":
