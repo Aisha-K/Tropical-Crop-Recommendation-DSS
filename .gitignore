@@ -5,6 +5,7 @@ data/*
 data/raw/*
 !data/raw/ecocrop_missing_requirements.xlsx
 !data/raw/malaysian_crop_wholesale_prices_researched.xlsx
+!data/raw/commodity_prices_final.csv
 !data/raw/unique_state_districts.csv
 
 

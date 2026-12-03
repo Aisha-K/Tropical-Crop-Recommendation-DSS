@@ -87,24 +87,16 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
 
 
 def get_price_data() -> pd.DataFrame:
-    #read the processed price data and appendment file
-    harga_df = pd.read_csv(CLEANED_DATA_DIR / "commodity_prices_2026_annual_average.csv")
-    appendment_df = pd.read_excel(RAW_DATA_DIR / "malaysian_crop_wholesale_prices_researched.xlsx")
+    #read the processed price data
+    price_df = pd.read_csv(RAW_DATA_DIR / "commodity_prices_final.csv")
 
     #reduce shopee prices by 30% (account for retail vs wholesale)
-    appendment_df.loc[appendment_df["source"] == "shopee", "price"] *= 0.7
-    
-    #only retain necessary columns
-    harga_df = harga_df[['commodity_english', 'annual_average_price']]
-    harga_df['source'] = "FAMA table"
-    harga_df['price'] = harga_df['annual_average_price']
+    price_df.loc[price_df["price_source"] == "shopee", "price_myr_per_kg"] *= 0.7
 
-    appendment_df = appendment_df[['commodity_english', 'price', 'source']]
+    #only return necessary columns
+    price_df = price_df[["crop_species", "price_myr_per_kg", "price_source"]]
 
-    #attatch dfs together
-    matched_price_df = pd.concat([harga_df, appendment_df], ignore_index=True)
-
-    return matched_price_df
+    return price_df
 
 def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFrame) -> pd.DataFrame:
     """Left-join crop counts to EcoCrop rows matched through COMNAME."""
