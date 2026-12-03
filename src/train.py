@@ -764,13 +764,6 @@ def test_models( X, y, model_name ,
     years = X["year"].copy()
     X = X.drop(columns=["year"])
 
-    # use 5 fold cross-validation with 5 repeats for model evaluation instead of just one time
-    kf = KFold(
-        n_splits=5,
-        shuffle=True,
-        random_state=42
-    )
-
     cat_feature_indices = [
         X.columns.get_loc(col)
         for col in categorical_features
@@ -782,14 +775,20 @@ def test_models( X, y, model_name ,
                                 categorical_features)
 
     #train and evaluate models
-    #run 1 = simple 5 fold eval
-    fivefold_results, fivefold_importance = perform_5_fold_eval(models_list, X, y, kf)
-    fivefold_results.insert(0, "Evaluation set", model_name)
-    results_df.extend(fivefold_results.to_dict("records"))
-    for importance_df in fivefold_importance:
-        importance_df.insert(0, "Evaluation set", model_name)
-        feature_importance.extend(importance_df.to_dict("records"))
-    #run 2: temporal eval
+    # Five-fold validation is temporarily disabled; use temporal evaluation below.
+    # kf = KFold(
+    #     n_splits=5,
+    #     shuffle=True,
+    #     random_state=42
+    # )
+    # fivefold_results, fivefold_importance = perform_5_fold_eval(models_list, X, y, kf)
+    # fivefold_results.insert(0, "Evaluation set", model_name)
+    # results_df.extend(fivefold_results.to_dict("records"))
+    # for importance_df in fivefold_importance:
+    #     importance_df.insert(0, "Evaluation set", model_name)
+    #     feature_importance.extend(importance_df.to_dict("records"))
+
+    # Temporal evaluation
     temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
         models_list, X, y, years, evaluation_set=model_name
     )
@@ -850,17 +849,15 @@ def main() -> None:
         'avg_temp_min',
         "diff_from_maxtmp",
         "diff_from_mintmp",
+        "total_rainfall",
+        'et0_fao_evapotranspiration',
+        'shortwave_radiation_sum'
         "ph_diff", 
         "pH",
         "soc",
         "cec",
         "nitrogen",
         "clay",
-        "total_rainfall",
-        # 'et0_fao_evapotranspiration',
-        #'sunshine_duration',
-        #'precipitation_hours',
-        #'shortwave_radiation_sum'
     ]
 
     X = X_orig[categorical_features + numerical_features + ['year'] ]
@@ -896,6 +893,9 @@ def main() -> None:
         'avg_temp_min',
         "diff_from_maxtmp",
         "diff_from_mintmp",
+        "total_rainfall",
+        'et0_fao_evapotranspiration',
+        'shortwave_radiation_sum',
         "ph_diff", 
         "pH",
         "soc",
@@ -930,18 +930,17 @@ def main() -> None:
 
     #----------------------------------- output results
 
-    # Save the accumulated five-fold outputs once after all model evaluations.
-    results_path = MODEL_DATA_DIR / "eval_5fold.csv"
-    results_path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(results_df).to_csv(results_path, index=False)
-    print(f"Saved five-fold evaluation results to {results_path}")
-
-    if feature_importance:
-        feature_importance_df = pd.DataFrame(feature_importance)
-        feature_importance_df["importance"] = feature_importance_df["importance"].round(2)
-        feature_importance_path = MODEL_DATA_DIR / "feature_importance_5fold.csv"
-        feature_importance_df.to_csv(feature_importance_path, index=False)
-        print(f"Saved five-fold feature importances to {feature_importance_path}")
+    # Five-fold result saving is disabled along with the five-fold evaluation.
+    # results_path = MODEL_DATA_DIR / "eval_5fold.csv"
+    # results_path.parent.mkdir(parents=True, exist_ok=True)
+    # pd.DataFrame(results_df).to_csv(results_path, index=False)
+    # print(f"Saved five-fold evaluation results to {results_path}")
+    # if feature_importance:
+    #     feature_importance_df = pd.DataFrame(feature_importance)
+    #     feature_importance_df["importance"] = feature_importance_df["importance"].round(2)
+    #     feature_importance_path = MODEL_DATA_DIR / "feature_importance_5fold.csv"
+    #     feature_importance_df.to_csv(feature_importance_path, index=False)
+    #     print(f"Saved five-fold feature importances to {feature_importance_path}")
 
     # output accumalated temporal files
     temporal_results_path = PROJECT_ROOT / "data"/ "model" / "temporal_eval_4fold.csv"

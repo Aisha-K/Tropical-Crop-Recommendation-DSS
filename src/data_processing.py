@@ -17,7 +17,7 @@ DATA_FILES = {
     "district_crop_area": (RAW_DATA_DIR / "crops_district_area.csv", "planted_area"),
     "district_crop_production": (RAW_DATA_DIR / "crops_district_production.csv", "production"),
     "weather_df_api_2016_2024": (RAW_DATA_DIR / "weather_df_api_2016_2024.csv", None),
-    "weather_df_api_2027": (RAW_DATA_DIR / "weather_df_api_2027.csv", None),
+    #"weather_df_api_2027": (RAW_DATA_DIR / "weather_df_api_2027.csv", None),
     "soil_district_data": (RAW_DATA_DIR / "soil_data.csv", None)
 }
 
@@ -120,7 +120,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         
     map_malay_crops = {'cekur': 'ginger' , 
                     "misai_kucing":"cat's whiskers",
-                    'fragrant_lemon_grass': 'lemon grass',
+                    'fragrant_lemon_grass': 'lemon_grass',
                     'dokong': 'Lansium aqueum (Jack) Jacks',
                     'yellow_sugar_cane': 'sugarcane',
                     'cempedak': 'jackfruit',
@@ -169,6 +169,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
     proper_match = {
         "banana": ["Musa sp."],  # pisang
         "lemon_grass": ["Cymbopogon citratus"],  # serai
+        "fragrant_lemon_grass":["Cymbopogon excavatus"],
         "pomelo": ["Citrus grandis"],
         #"yam": ["Dioscorea alata", "Dioscorea esculenta"], #grown on small scale, probably meant keladi
         "coffee": ["Coffea liberica"], #multiple species grown in malaysia, choose one
@@ -176,7 +177,6 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         "groundnuts": ["Arachis hypogaea"], 
         #"petai":["Parkia speciosa"],
         "salak":["Salacca zalacca"],
-        "lemon grass":["Cymbopogon excavatus"],
         "bitter_gourd":["Momordica charantia"],
         "pumpkin":["Cucurbita moschata"],
         "radish":["Raphanus sativus"],
@@ -312,12 +312,11 @@ def main() -> None:
     ##----- Climate data
 
     # Aggregate annual weather data; the yield merge below selects its matching year.
-    for index in (3, 4):
-        name, climate_df = dataframes[index]
-        dataframes[index] = (
-            name,
-            get_annual_climate_averages(climate_df, index),
-        )
+    name, climate_df = dataframes[3]
+    dataframes[3] = (
+        name,
+        get_annual_climate_averages(climate_df, 3),
+    )
 
     ##----- Yield df merging
     #remove certain rows
@@ -345,7 +344,7 @@ def main() -> None:
 
     #join with soil data
     yield_with_climate_df = yield_with_climate_df.merge(
-        dataframes[5][1],
+        dataframes[4][1],
         on = "district",
         how = 'left',
         sort = False,
