@@ -12,6 +12,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 DISTRICT_MAP_FILE = RAW_DATA_DIR / "malaysia.district.geojson"
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
+DAILY_VARIABLES = [
+    "temperature_2m_max",
+    "temperature_2m_min",
+    "rain_sum",
+    "et0_fao_evapotranspiration",
+    "shortwave_radiation_sum",
+]
 
 def get_lat_long_per_district(district_map: geoJSON) -> pd.DataFrame:
     """Extract the latitude and longitude for each district from a GeoJSON object."""
@@ -34,6 +41,73 @@ def get_lat_long_per_district(district_map: geoJSON) -> pd.DataFrame:
             district_data.append({"state": state_name, "district": district_name, "latitude": centroid_lat, "longitude": centroid_lon})
     
     return pd.DataFrame(district_data)
+
+
+def append_weather_data(
+    weather_data: pd.DataFrame,
+    output_file: Path,
+    district_df: pd.DataFrame,
+) -> int:
+    """Append new district weather rows, adding state and skipping duplicates."""
+    if weather_data.empty:
+        return 0
+
+    output_file = Path(output_file)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    location_keys = ["district", "latitude", "longitude"]
+    row_keys = [*location_keys, "state", "date"]
+
+    location_states = district_df[location_keys + ["state"]].copy()
+    for frame in (location_states, weather_data):
+        frame["latitude"] = pd.to_numeric(frame["latitude"], errors="coerce").round(6)
+        frame["longitude"] = pd.to_numeric(frame["longitude"], errors="coerce").round(6)
+    location_states = location_states.drop_duplicates(location_keys)
+
+    def add_state(frame: pd.DataFrame) -> pd.DataFrame:
+        frame = frame.copy()
+        frame["latitude"] = pd.to_numeric(frame["latitude"], errors="coerce").round(6)
+        frame["longitude"] = pd.to_numeric(frame["longitude"], errors="coerce").round(6)
+        state_lookup = location_states.rename(columns={"state": "_mapped_state"})
+        frame = frame.merge(state_lookup, on=location_keys, how="left", validate="many_to_one")
+        if "state" in frame.columns:
+            frame["state"] = frame["state"].fillna(frame["_mapped_state"])
+        else:
+            frame["state"] = frame["_mapped_state"]
+        return frame.drop(columns="_mapped_state")
+
+    new_rows = add_state(weather_data)
+    new_rows["date"] = new_rows["date"].astype(str)
+    existing_file = output_file.exists() and output_file.stat().st_size > 0
+
+    if existing_file:
+        existing_columns = pd.read_csv(output_file, nrows=0).columns
+        existing = add_state(pd.read_csv(output_file))
+        existing["date"] = existing["date"].astype(str)
+        new_rows = new_rows.drop_duplicates(subset=row_keys, keep="last")
+
+        # Rewrite once when upgrading legacy columns (including state or the
+        # expanded variable set); prefer newly fetched values for matching days.
+        if "state" not in existing_columns or set(existing.columns) != set(new_rows.columns):
+            combined = pd.concat([existing, new_rows], ignore_index=True, sort=False)
+            combined = combined.drop_duplicates(subset=row_keys, keep="last")
+            combined.to_csv(output_file, index=False)
+            return len(new_rows)
+
+        existing = existing.reindex(columns=new_rows.columns)
+        existing_keys = existing[row_keys].drop_duplicates().assign(_already_saved=True)
+        new_rows = new_rows.merge(existing_keys, on=row_keys, how="left")
+        new_rows = new_rows.loc[new_rows["_already_saved"].isna()].drop(
+            columns="_already_saved"
+        )
+
+    if not new_rows.empty:
+        new_rows.to_csv(
+            output_file,
+            mode="a" if existing_file else "w",
+            header=not existing_file,
+            index=False,
+        )
+    return len(new_rows)
 
 
 def get_climate_data(
@@ -73,31 +147,17 @@ def get_climate_data(
         )
 
     for batch_start in range((start_batch - 1) * batch_size, len(district_df), batch_size):
-
+        print(f"Processing batch {batch_start // batch_size + 1}/{total_batches}...")
         batch = district_df.iloc[
             batch_start:batch_start + batch_size
         ]
 
         batch_number = batch_start // batch_size + 1
 
-        daily_variables = [
-            "temperature_2m_mean",
-            "temperature_2m_max",
-            "temperature_2m_min",
-            "precipitation_sum",
-        ]
-        if not climate_models:
-            daily_variables.extend([
-                "et0_fao_evapotranspiration",
-                "sunshine_duration",
-                "precipitation_hours",
-                "shortwave_radiation_sum",
-            ])
-
         params = {
             "start_date": start_date,
             "end_date": end_date,
-            "daily": daily_variables,
+            "daily": DAILY_VARIABLES,
         }
         if climate_models:
             params["models"] = climate_models
@@ -145,14 +205,16 @@ def get_climate_data(
                         dates = dates.tz_convert("Asia/Kuala_Lumpur")
 
                     daily_dataframe = pd.DataFrame({
+                        "state": row["state"],
                         "district": row["district"],
                         "latitude": float(row["latitude"]),
                         "longitude": float(row["longitude"]),
                         "date": dates.date,
-                        "temperature_2m_mean": daily.Variables(0).ValuesAsNumpy(),
-                        "temperature_2m_max": daily.Variables(1).ValuesAsNumpy(),
-                        "temperature_2m_min": daily.Variables(2).ValuesAsNumpy(),
-                        "rain_sum": daily.Variables(3).ValuesAsNumpy(),
+                        "temperature_2m_max": daily.Variables(0).ValuesAsNumpy(),
+                        "temperature_2m_min": daily.Variables(1).ValuesAsNumpy(),
+                        "rain_sum": daily.Variables(2).ValuesAsNumpy(),
+                        "et0_fao_evapotranspiration": daily.Variables(3).ValuesAsNumpy(),
+                        "shortwave_radiation_sum": daily.Variables(4).ValuesAsNumpy(),
                     })
                     if climate_models:
                         daily_dataframe["model"] = model_name
@@ -179,13 +241,14 @@ def get_climate_data(
                 # Preserve the downstream one-row-per-district/day schema by
                 # averaging each requested climate model's daily values.
                 batch_weather_df = batch_weather_df.groupby(
-                    ["district", "latitude", "longitude", "date"],
+                    ["state", "district", "latitude", "longitude", "date"],
                     as_index=False,
                 ).agg({
-                    "temperature_2m_mean": "mean",
                     "temperature_2m_max": "mean",
                     "temperature_2m_min": "mean",
                     "rain_sum": "mean",
+                    "et0_fao_evapotranspiration": "mean",
+                    "shortwave_radiation_sum": "mean",
                 })
             all_weather_data.append(batch_weather_df)
             output_file = Path("./data/district_weather_daily.csv")
@@ -237,9 +300,13 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
         weather_df_2016_2024 = get_climate_data(
             lat_long_df, "2016-01-01", "2024-12-31", start_batch=start_batch_one
         )
-        #save the file
-        weather_df_2016_2024.to_csv(RAW_DATA_DIR / "weather_df_api_2016_2024.csv", index=False)
-        print(f"Saved weather data for 2016-2024 to weather_df_api_2016_2024.csv with {len(weather_df_2016_2024)} records.")
+        # Append this run's batches so a resumed run preserves earlier batches.
+        appended_rows = append_weather_data(
+            weather_df_2016_2024,
+            RAW_DATA_DIR / "weather_df_api_2016_2024.csv",
+            lat_long_df,
+        )
+        print(f"Appended {appended_rows} new weather records for 2016-2024.")
         #delete the tmp district_weather_daily.csv file if it exists
         tmp_weather_file = Path("./data/district_weather_daily.csv")
         if tmp_weather_file.exists():
@@ -262,9 +329,13 @@ def main(start_batch_one: int = 1, start_batch_two: int = 1) -> None:
                 #"NICAM16_8S",
             ],
         )
-        # save the file
-        weather_df_2027.to_csv(RAW_DATA_DIR / "weather_df_api_2027.csv", index=False)
-        print(f"Saved climate forecast for 2027 to weather_df_api_2027.csv with {len(weather_df_2027)} records.")
+        # Append this run's batches while avoiding duplicate district/date rows.
+        appended_rows = append_weather_data(
+            weather_df_2027,
+            RAW_DATA_DIR / "weather_df_api_2027.csv",
+            lat_long_df,
+        )
+        print(f"Appended {appended_rows} new climate records for 2027.")
         #delete the tmp district_weather_daily.csv file if it exists
         tmp_weather_file = Path("./data/district_weather_daily.csv")
         if tmp_weather_file.exists():

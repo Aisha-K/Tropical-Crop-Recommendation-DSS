@@ -66,20 +66,21 @@ def list_crop_values(name: str, df: pd.DataFrame) -> None:
 
 
 def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.DataFrame:
-    """Aggregate daily climate data to annual averages per district."""
+    """Aggregate the five daily climate variables to annual means per district."""
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
     annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
         "temperature_2m_max": "mean",
         "temperature_2m_min": "mean",
-        "temperature_2m_mean": "mean",
-        "rain_sum": "sum",
+        "rain_sum": "mean",
+        "et0_fao_evapotranspiration": "mean",
+        "shortwave_radiation_sum": "mean",
     })
 
     # Rename columns for clarity
     annual_averages.rename(columns={
         "temperature_2m_max": "avg_temp_max",
         "temperature_2m_min": "avg_temp_min",
-        "rain_sum": "total_rainfall"
+        "rain_sum": "total_rainfall",
     }, inplace=True)
 
     return annual_averages
