@@ -816,7 +816,6 @@ def main() -> None:
     #limit columns in X to only those in categorical_features and numerical_features
     X = X_orig[categorical_features + numerical_features + ['year']]
 
-
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features, 
                 results_df, feature_importance, temporal_results, temporal_feature_importances)
 
@@ -851,7 +850,7 @@ def main() -> None:
         "diff_from_mintmp",
         "total_rainfall",
         'et0_fao_evapotranspiration',
-        'shortwave_radiation_sum'
+        'shortwave_radiation_sum',
         "ph_diff", 
         "pH",
         "soc",
@@ -866,7 +865,7 @@ def main() -> None:
                 results_df, feature_importance, temporal_results, temporal_feature_importances)
 
 
-    #lightgbm model for soil + weather vars only
+    # model for soil + weather vars only
     model = CatBoostRegressor(
         iterations=500, 
         learning_rate=0.05, 
