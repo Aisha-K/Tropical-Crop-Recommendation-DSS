@@ -18,7 +18,10 @@ CROP_TYPES_PATH = PROCESSED_DATA_DIR / "Crop types_cleaned.csv"
 OUTPUT_PATH = PROCESSED_DATA_DIR / "commodity_prices_2026_annual_average.csv"
 SCRAPED_PRICE_PATH = PROJECT_ROOT / "data" / "raw" / "commodity_prices_2026_scraped.xlsx"
 ECOCROP_MATCHED_PATH = PROCESSED_DATA_DIR / "ecocrop_matched_cleaned.csv"
-FINAL_PRICE_OUTPUT_PATH = PROCESSED_DATA_DIR / "commodity_prices_final.csv"
+FINAL_PRICE_OUTPUT_PATH = PROJECT_ROOT / "data" / "raw" / "commodity_prices_final.csv"
+RESEARCHED_WHOLESALE_PRICE_PATH = (
+    PROJECT_ROOT / "data" / "raw" / "malaysian_crop_wholesale_prices_researched.xlsx"
+)
 
 PRODUCE_TRANSLATIONS = {
     "bayam": "spinach",
@@ -432,6 +435,123 @@ def match_price_row_to_ecocrop(
     return None
 
 
+def append_scraped_price_rows(
+    new_prices: pd.DataFrame,
+    workbook_path: Path = SCRAPED_PRICE_PATH,
+) -> None:
+    """Append newly discovered marketplace rows to the scraped price workbook."""
+    if new_prices.empty:
+        return
+
+    workbook_path = Path(workbook_path)
+    if workbook_path.exists():
+        existing_prices = pd.read_excel(workbook_path, sheet_name="Mean price per kg")
+        combined_prices = pd.concat(
+            [existing_prices, new_prices], ignore_index=True, sort=False
+        )
+    else:
+        combined_prices = new_prices.copy()
+
+    if "source_urls" in combined_prices.columns:
+        combined_prices = combined_prices.drop_duplicates(
+            subset="source_urls", keep="last"
+        )
+    workbook_path.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(workbook_path, engine="openpyxl") as writer:
+        combined_prices.to_excel(writer, sheet_name="Mean price per kg", index=False)
+    print(f"Appended {len(new_prices)} new rows to {workbook_path}.")
+
+
+def load_researched_wholesale_prices(
+    workbook_path: Path,
+    alias_to_species: dict[str, set[str]],
+) -> pd.DataFrame:
+    """Load researched wholesale prices and normalize them to MYR per kg."""
+    researched = pd.read_excel(workbook_path)
+    required_columns = {"crop_species", "price"}
+    missing_columns = required_columns - set(researched.columns)
+    if missing_columns:
+        raise ValueError(
+            f"Expected {sorted(required_columns)} in {workbook_path}; "
+            f"missing {sorted(missing_columns)}"
+        )
+
+    candidate_columns = tuple(
+        column
+        for column in ("crop_species", "commodity_english", "website_product_name")
+        if column in researched.columns
+    )
+    researched["_matched_crop_species"] = researched.apply(
+        match_price_row_to_ecocrop,
+        axis=1,
+        alias_to_species=alias_to_species,
+        candidate_columns=candidate_columns,
+    )
+    researched = researched.dropna(subset=["_matched_crop_species"]).copy()
+    researched["_price_per_kg"] = pd.to_numeric(researched["price"], errors="coerce")
+
+    unit_is_kg = pd.Series(False, index=researched.index)
+    if "unit" in researched.columns:
+        unit_is_kg |= researched["unit"].astype(str).str.contains(
+            "kg", case=False, regex=False
+        )
+    if "website_price_unit" in researched.columns:
+        unit_is_kg |= researched["website_price_unit"].astype(str).str.strip().str.casefold().eq("kg")
+
+    if {"original_price_myr", "original_quantity_kg"}.issubset(researched.columns):
+        original_price = pd.to_numeric(researched["original_price_myr"], errors="coerce")
+        quantity_kg = pd.to_numeric(researched["original_quantity_kg"], errors="coerce")
+        converted_price = original_price.div(quantity_kg.where(quantity_kg.gt(0)))
+        researched.loc[~unit_is_kg, "_price_per_kg"] = converted_price.loc[~unit_is_kg]
+
+    researched = researched.dropna(subset=["_price_per_kg"])
+    researched = researched[researched["_price_per_kg"].gt(0)]
+    if researched.empty:
+        return pd.DataFrame(columns=[
+            "crop_species", "researched_wholesale_price_myr_per_kg",
+            "researched_wholesale_sources", "researched_wholesale_periods",
+            "researched_wholesale_forms", "researched_wholesale_statuses",
+            "researched_wholesale_source_urls",
+        ])
+
+    def join_unique(values: pd.Series) -> str:
+        return "; ".join(sorted({
+            str(value).strip()
+            for value in values.dropna()
+            if str(value).strip()
+        }))
+
+    aggregations: dict[str, tuple[str, object]] = {
+        "researched_wholesale_price_myr_per_kg": ("_price_per_kg", "mean"),
+    }
+    for column, output_column in (
+        ("source", "researched_wholesale_sources"),
+        ("price_period", "researched_wholesale_periods"),
+        ("produce_form", "researched_wholesale_forms"),
+        ("verification_status", "researched_wholesale_statuses"),
+    ):
+        if column in researched.columns:
+            aggregations[output_column] = (column, join_unique)
+
+    url_columns = [
+        column for column in ("source_url", "alternative_source_url")
+        if column in researched.columns
+    ]
+    if url_columns:
+        researched["_all_source_urls"] = researched[url_columns].fillna("").astype(str).agg(
+            "; ".join, axis=1
+        )
+        aggregations["researched_wholesale_source_urls"] = ("_all_source_urls", join_unique)
+    else:
+        aggregations["researched_wholesale_source_urls"] = ("_matched_crop_species", "size")
+
+    return (
+        researched.groupby("_matched_crop_species", as_index=False)
+        .agg(**aggregations)
+        .rename(columns={"_matched_crop_species": "crop_species"})
+    )
+
+
 def combine_commodity_prices(
     scraped_prices_path: Path = SCRAPED_PRICE_PATH,
     annual_average_path: Path = OUTPUT_PATH,
@@ -441,9 +561,9 @@ def combine_commodity_prices(
     """Combine marketplace and FAMA prices for every EcoCrop species.
 
     EcoCrop is the base table, so crops without a price match remain present
-    with their ``crop_species`` and blank price fields. Marketplace and FAMA
-    names are matched using canonical English names, EcoCrop common names,
-    Malay aliases, and known Malaysian-to-English translations.
+    with their ``crop_species`` and blank price fields. FAMA prices take
+    priority, followed by current marketplace prices and the researched
+    wholesale workbook for any remaining blank prices.
     """
     scraped_prices = pd.read_excel(scraped_prices_path, sheet_name="Mean price per kg")
     annual_averages = pd.read_csv(annual_average_path)
@@ -534,19 +654,48 @@ def combine_commodity_prices(
             "marketplace_produce_names", "marketplace_source_product_names",
         ])
 
+    # Use researched wholesale prices only when neither FAMA nor current
+    # marketplace data supplied a price for the crop.
+    prior_price_species = set(
+        annual_averages.loc[
+            annual_averages["fama_annual_average_price"].notna(), "crop_species"
+        ]
+    )
+    prior_price_species.update(
+        scraped_prices.loc[
+            scraped_prices["marketplace_mean_price_myr_per_kg"].notna(), "crop_species"
+        ]
+    )
+    researched_prices = load_researched_wholesale_prices(
+        RESEARCHED_WHOLESALE_PRICE_PATH,
+        alias_to_species,
+    )
+    researched_prices = researched_prices[
+        ~researched_prices["crop_species"].isin(prior_price_species)
+    ].copy()
+
     # Left-join onto EcoCrop so every crop remains, even without a price.
     final_prices = ecocrop_base.merge(scraped_prices, on="crop_species", how="left")
     final_prices = final_prices.merge(annual_averages, on="crop_species", how="left")
+    final_prices = final_prices.merge(researched_prices, on="crop_species", how="left")
     final_prices["price_myr_per_kg"] = final_prices[
         "fama_annual_average_price"
-    ].combine_first(final_prices["marketplace_mean_price_myr_per_kg"])
+    ].combine_first(final_prices["marketplace_mean_price_myr_per_kg"]).combine_first(
+        final_prices["researched_wholesale_price_myr_per_kg"]
+    )
     final_prices["price_source"] = pd.NA
     fama_price_mask = final_prices["fama_annual_average_price"].notna()
     marketplace_fallback_mask = (
         ~fama_price_mask & final_prices["marketplace_mean_price_myr_per_kg"].notna()
     )
+    researched_fallback_mask = (
+        ~fama_price_mask
+        & final_prices["marketplace_mean_price_myr_per_kg"].isna()
+        & final_prices["researched_wholesale_price_myr_per_kg"].notna()
+    )
     final_prices.loc[fama_price_mask, "price_source"] = "FAMA annual average"
     final_prices.loc[marketplace_fallback_mask, "price_source"] = "Marketplace mean price per kg"
+    final_prices.loc[researched_fallback_mask, "price_source"] = "Researched wholesale price"
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     final_prices.to_csv(output_path, index=False)
