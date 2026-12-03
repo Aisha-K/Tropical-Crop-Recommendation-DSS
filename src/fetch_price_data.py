@@ -16,6 +16,9 @@ RAW_PRICE_PATH = PROJECT_ROOT / "data" / "raw" / "DATA HARGA KOMODITI PILIHAN.xl
 PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
 CROP_TYPES_PATH = PROCESSED_DATA_DIR / "Crop types_cleaned.csv"
 OUTPUT_PATH = PROCESSED_DATA_DIR / "commodity_prices_2026_annual_average.csv"
+SCRAPED_PRICE_PATH = PROJECT_ROOT / "data" / "raw" / "commodity_prices_2026_scraped.xlsx"
+ECOCROP_MATCHED_PATH = PROCESSED_DATA_DIR / "ecocrop_matched_cleaned.csv"
+FINAL_PRICE_OUTPUT_PATH = PROCESSED_DATA_DIR / "commodity_prices_final.csv"
 
 PRODUCE_TRANSLATIONS = {
     "bayam": "spinach",
@@ -336,6 +339,221 @@ def calculate_annual_average(price_data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_ecocrop_price_alias_map(ecocrop_data: pd.DataFrame) -> dict[str, set[str]]:
+    """Index EcoCrop species by English, Malay, and other common names."""
+    alias_to_species: dict[str, set[str]] = {}
+    for row in ecocrop_data.to_dict("records"):
+        species = str(row.get("crop_species", "")).strip()
+        if not species or species.casefold() == "nan":
+            continue
+
+        aliases = {species, species.replace("_", " ")}
+        aliases.update(CROP_TYPE_ALIASES.get(species, ()))
+        for common_name in re.split(r"[,;|]", str(row.get("COMNAME", ""))):
+            aliases.add(common_name)
+
+        # Add Malay labels whose known English translation matches this crop.
+        species_aliases = {normalize_crop_name(alias) for alias in aliases}
+        for malay_name, english_name in PRODUCE_TRANSLATIONS.items():
+            if normalize_crop_name(english_name) in species_aliases:
+                aliases.add(malay_name)
+
+        for alias in aliases:
+            normalized = normalize_crop_name(alias)
+            if normalized and normalized != "nan":
+                alias_to_species.setdefault(normalized, set()).add(species)
+    return alias_to_species
+
+
+def translate_malay_name(value: object) -> str:
+    """Translate known Malaysian produce labels to English for matching."""
+    translated = str(value)
+    for malay_name, english_name in sorted(
+        PRODUCE_TRANSLATIONS.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        translated = re.sub(
+            rf"\b{re.escape(malay_name)}\b",
+            english_name,
+            translated,
+            flags=re.IGNORECASE,
+        )
+    return translated
+
+
+def match_name_to_ecocrop(value: object, alias_to_species: dict[str, set[str]]) -> str | None:
+    """Find the most specific unambiguous English or Malay EcoCrop name."""
+    normalized = normalize_crop_name(value)
+    padded_name = f" {normalized} "
+    matches: list[tuple[int, str]] = []
+    for alias, species_set in alias_to_species.items():
+        if f" {alias} " in padded_name:
+            matches.extend((len(alias), species) for species in species_set)
+    if not matches:
+        return None
+
+    longest_length = max(length for length, _ in matches)
+    best_species = {species for length, species in matches if length == longest_length}
+    return next(iter(best_species)) if len(best_species) == 1 else None
+
+
+def match_price_row_to_ecocrop(
+    row: pd.Series,
+    alias_to_species: dict[str, set[str]],
+    candidate_columns: tuple[str, ...],
+) -> str | None:
+    """Try exact species, original-language names, and translated names."""
+    species_names = {
+        species
+        for species_set in alias_to_species.values()
+        for species in species_set
+    }
+    canonical_species = {normalize_crop_name(species): species for species in species_names}
+    candidates: list[str] = []
+    for column in candidate_columns:
+        value = row.get(column)
+        if pd.isna(value):
+            continue
+        candidates.append(str(value))
+        # The scraped workbook stores multiple source listings separated by semicolons.
+        if column in {"source_product_names", "source_names"}:
+            candidates.extend(part.strip() for part in str(value).split(";") if part.strip())
+
+    for candidate in candidates:
+        normalized = normalize_crop_name(candidate)
+        if normalized in canonical_species:
+            return canonical_species[normalized]
+
+        matched = match_name_to_ecocrop(candidate, alias_to_species)
+        if matched:
+            return matched
+        matched = match_name_to_ecocrop(translate_malay_name(candidate), alias_to_species)
+        if matched:
+            return matched
+    return None
+
+
+def combine_commodity_prices(
+    scraped_prices_path: Path = SCRAPED_PRICE_PATH,
+    annual_average_path: Path = OUTPUT_PATH,
+    ecocrop_path: Path = ECOCROP_MATCHED_PATH,
+    output_path: Path = FINAL_PRICE_OUTPUT_PATH,
+) -> pd.DataFrame:
+    """Combine marketplace and FAMA prices for every EcoCrop species.
+
+    EcoCrop is the base table, so crops without a price match remain present
+    with their ``crop_species`` and blank price fields. Marketplace and FAMA
+    names are matched using canonical English names, EcoCrop common names,
+    Malay aliases, and known Malaysian-to-English translations.
+    """
+    scraped_prices = pd.read_excel(scraped_prices_path, sheet_name="Mean price per kg")
+    annual_averages = pd.read_csv(annual_average_path)
+    ecocrop_data = pd.read_csv(ecocrop_path)
+    required_ecocrop_columns = {"crop_species", "crop_type"}
+    missing_ecocrop_columns = required_ecocrop_columns - set(ecocrop_data.columns)
+    if missing_ecocrop_columns:
+        raise ValueError(
+            f"Expected {sorted(required_ecocrop_columns)} in {ecocrop_path}; "
+            f"missing {sorted(missing_ecocrop_columns)}"
+        )
+
+    alias_to_species = build_ecocrop_price_alias_map(ecocrop_data)
+    ecocrop_base = ecocrop_data[["crop_species", "crop_type"]].copy()
+    annual_candidates = ("crop_species", "commodity_english", "source_names")
+
+    # Resolve FAMA first; its annual average takes priority when available.
+    if not annual_averages.empty:
+        annual_averages["_matched_crop_species"] = annual_averages.apply(
+            match_price_row_to_ecocrop,
+            axis=1,
+            alias_to_species=alias_to_species,
+            candidate_columns=annual_candidates,
+        )
+        annual_averages = annual_averages.dropna(subset=["_matched_crop_species"])
+        annual_averages["crop_species"] = annual_averages["_matched_crop_species"]
+        annual_averages = annual_averages.drop(columns="_matched_crop_species")
+        annual_averages = annual_averages.groupby("crop_species", as_index=False).agg(
+            fama_annual_average_price=("annual_average_price", "mean"),
+            fama_unit=("unit", "first"),
+            fama_months_included=("months_included", "max"),
+            fama_source_names=("source_names", lambda values: "; ".join(sorted(set(
+                part.strip()
+                for value in values.dropna()
+                for part in str(value).split(";")
+                if part.strip()
+            )))),
+            fama_categories=("categories", lambda values: "; ".join(sorted(set(
+                part.strip()
+                for value in values.dropna()
+                for part in str(value).split(";")
+                if part.strip()
+            )))),
+        )
+    else:
+        annual_averages = pd.DataFrame(columns=[
+            "crop_species", "fama_annual_average_price", "fama_unit",
+            "fama_months_included", "fama_source_names", "fama_categories",
+        ])
+
+    # Marketplace prices are a fallback only for EcoCrop crops without FAMA.
+    fama_matched_species = set(annual_averages["crop_species"])
+    unmatched_species = set(ecocrop_base["crop_species"]) - fama_matched_species
+    if not scraped_prices.empty and unmatched_species:
+        scraped_candidates = ("produce_name", "source_product_names")
+        scraped_prices["_matched_crop_species"] = scraped_prices.apply(
+            match_price_row_to_ecocrop,
+            axis=1,
+            alias_to_species=alias_to_species,
+            candidate_columns=scraped_candidates,
+        )
+        scraped_prices = scraped_prices.dropna(subset=["_matched_crop_species"])
+        scraped_prices = scraped_prices[
+            scraped_prices["_matched_crop_species"].isin(unmatched_species)
+        ].copy()
+        scraped_prices["crop_species"] = scraped_prices["_matched_crop_species"]
+        scraped_prices = scraped_prices.groupby("crop_species", as_index=False).agg(
+            marketplace_mean_price_myr_per_kg=("mean_price_myr_per_kg", "mean"),
+            marketplace_listing_count=("listing_count", "sum"),
+            marketplace_websites=("websites", lambda values: "; ".join(sorted(set(
+                part.strip()
+                for value in values.dropna()
+                for part in str(value).split(";")
+                if part.strip()
+            )))),
+            marketplace_produce_names=("produce_name", lambda values: "; ".join(sorted(set(values.dropna().astype(str))))),
+            marketplace_source_product_names=("source_product_names", lambda values: "; ".join(sorted(set(
+                part.strip()
+                for value in values.dropna()
+                for part in str(value).split(";")
+                if part.strip()
+            )))),
+        )
+    else:
+        scraped_prices = pd.DataFrame(columns=[
+            "crop_species", "marketplace_mean_price_myr_per_kg",
+            "marketplace_listing_count", "marketplace_websites",
+            "marketplace_produce_names", "marketplace_source_product_names",
+        ])
+
+    # Left-join onto EcoCrop so every crop remains, even without a price.
+    final_prices = ecocrop_base.merge(scraped_prices, on="crop_species", how="left")
+    final_prices = final_prices.merge(annual_averages, on="crop_species", how="left")
+    final_prices["price_myr_per_kg"] = final_prices[
+        "fama_annual_average_price"
+    ].combine_first(final_prices["marketplace_mean_price_myr_per_kg"])
+    final_prices["price_source"] = pd.NA
+    fama_price_mask = final_prices["fama_annual_average_price"].notna()
+    marketplace_fallback_mask = (
+        ~fama_price_mask & final_prices["marketplace_mean_price_myr_per_kg"].notna()
+    )
+    final_prices.loc[fama_price_mask, "price_source"] = "FAMA annual average"
+    final_prices.loc[marketplace_fallback_mask, "price_source"] = "Marketplace mean price per kg"
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    final_prices.to_csv(output_path, index=False)
+    print(f"Saved prices for {len(final_prices):,} EcoCrop crops to {output_path}")
+    return final_prices
+
+
 def save_price_dataframe(price_data: pd.DataFrame, output_path: Path) -> None:
     """Save formatted prices as CSV, creating the output directory if needed."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -349,6 +567,12 @@ def main() -> None:
     matching_prices = filter_price_data_to_crop_types(translated_prices, crop_types)
     annual_averages = calculate_annual_average(matching_prices)
     save_price_dataframe(annual_averages, OUTPUT_PATH)
+    combine_commodity_prices(
+        scraped_prices_path=SCRAPED_PRICE_PATH,
+        annual_average_path=OUTPUT_PATH,
+        ecocrop_path=ECOCROP_MATCHED_PATH,
+        output_path=FINAL_PRICE_OUTPUT_PATH,
+    )
     print(f"Saved {len(annual_averages):,} annual average prices to {OUTPUT_PATH}")
 
 
