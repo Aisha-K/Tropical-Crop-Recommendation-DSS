@@ -7,6 +7,7 @@ Run from any working directory with:
 import json
 from pathlib import Path
 import pandas as pd
+import numpy as np
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,7 @@ LOOKUP_TABLES = {
     "premise_lookup": (RAW_DATA_DIR / "lookup_premise.csv", None),
 }
 
-def summarize_dataset(name: str, df: pd.DataFrame) -> None:
+def summarize_dataset(name: str, df: pd.DataFrame, descr_summary=False) -> None:
     """Print dataset dimensions, descriptive statistics, and per-column counts."""
     print(f"\n{'=' * 80}\n{name}\n{'=' * 80}")
     print(f"Rows: {len(df):,}")
@@ -41,11 +42,13 @@ def summarize_dataset(name: str, df: pd.DataFrame) -> None:
             "unique_values": df.nunique(dropna=True),
         }
     )
+    
     print("\nColumn summary:")
     print(column_summary.to_string())
 
-    print("\nDescriptive statistics (all columns):")
-    print(df.describe(include="all").to_string())
+    if descr_summary:
+        print("\nDescriptive statistics (all columns):")
+        print(df.describe(include="all").to_string())
 
     duplicate_count = df.duplicated().sum()
     
@@ -208,14 +211,99 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
 
     return joined.drop(columns=["_match_name", "__eco_row_id"])
 
+def remove_yield_outliers_by_species(
+	frame: pd.DataFrame,
+	yield_col: str = "yield",
+	crop_col: str = "crop_species",
+	iqr_multiplier: float = 3.0,
+	min_group_size: int = 4,
+) -> pd.DataFrame:
+	"""Remove yield outliers using separate IQR bounds for each crop species."""
+	if iqr_multiplier < 0:
+		raise ValueError("iqr_multiplier must be non-negative")
+	if min_group_size < 1:
+		raise ValueError("min_group_size must be at least 1")
+	if crop_col not in frame.columns:
+		raise KeyError(f"Crop species column {crop_col!r} is missing")
+	if yield_col not in frame.columns:
+		raise KeyError(f"Yield column {yield_col!r} is missing")
+
+	yields = pd.to_numeric(frame[yield_col], errors="coerce")
+	grouped = yields.groupby(frame[crop_col], dropna=False)
+	q1 = grouped.transform(lambda values: values.quantile(0.25))
+	q3 = grouped.transform(lambda values: values.quantile(0.75))
+	iqr = q3 - q1
+	group_sizes = grouped.transform("count")
+
+	within_species_bounds = yields.ge(q1 - iqr_multiplier * iqr) & yields.le(
+		q3 + iqr_multiplier * iqr
+	)
+	keep = group_sizes.lt(min_group_size) | within_species_bounds | yields.isna()
+	
+	# removed = frame.loc[~keep][["crop_species","yield"]]
+	# if not removed.empty:
+	# 	print(removed.to_string(index=True))
+
+	return frame.loc[keep].copy()
+
+
 def remove_rows(df):
     #remove yield more than 600 tonnes/hectare, probably an input error
     if 'yield' in df.columns:
+        #get length of rows to be removed
+        rows_removed = len(df[df['yield']>=600])
+        print(f"Removed {rows_removed} rows with yield >= 600 tonnes/hectare")
         df = df[df['yield']<600]
+
+
     # remove bees, mushrooms (too vague), and swamp willow weed from the yield dataset
     df = df[df['crop_species']!="kelulut_bee"]
     df = df[df['crop_species']!="mushroom"]
-    df = df[df['crop_species']!="swamp_willow_weed"]
+    #df = df[df['crop_species']!="swamp_willow_weed"]
+    df = df[df['crop_species']!="henna"] #not reliable prediction
+    #df = df[df['crop_species']!="areca_nut"]
+
+    
+    columns_to_check = [
+		"crop_species", "crop_type", "district","state",
+        'avg_temp_max',
+        'avg_temp_min',
+        "total_rainfall",
+        'et0_fao_evapotranspiration',
+        'shortwave_radiation_sum',
+        "pH",
+        "soc",
+        "cec",
+        "nitrogen",
+        "clay",
+	]
+
+    if 'district' in df.columns:
+	#print the districts that have been dropped due to missing values in the required columns
+        districts_before_drop = df["district"].unique()
+        before_drop = len(df)
+        print(f"lenght before dropping rows with nan {before_drop}")
+        df = (
+            df  
+            .replace([np.inf, -np.inf], np.nan)
+            .dropna(subset=columns_to_check)
+        )
+        after_drop = len(df)
+        print(f"lenght after dropping rows with nan is {after_drop}")
+
+        #districts after
+        districts_after_drop = df["district"].unique()
+        dropped_districts = set(districts_before_drop) - set(districts_after_drop)
+        print(f"Dropped districts due to missing values in required columns: {dropped_districts}")
+
+        if before_drop-after_drop > len(df)*0.1:
+            print(f"Warning: Dropped {before_drop-after_drop} rows ({(before_drop-after_drop)/len(df)*100:.2f}%) due to missing values in required columns. CHECK FETCHED DATASETS.")
+
+        df = remove_yield_outliers_by_species(
+                df, yield_col="yield", crop_col="crop_species",
+                iqr_multiplier=5, min_group_size=4,
+            )
+        print(f"After removing extreme yield outliers, {len(df)} rows remain.")
 
     return df
 
@@ -226,7 +314,7 @@ def main() -> None:
     ###----- Read each raw CSV with pandas and print its summary
     dataframes = []
     for name, (file_path, measurement_column) in DATA_FILES.items():
-
+        print("Reading dataset:", name)
         if not file_path.is_file():
             raise FileNotFoundError(f"Expected data file was not found: {file_path}")
 
@@ -235,7 +323,7 @@ def main() -> None:
         else:
             data = pd.read_csv(file_path)
         
-        #summarize_dataset(name, data)
+        summarize_dataset(name, data)
         #list_crop_values(name, data) #list each unique crop name
 
         # DATA CLEANING
@@ -311,10 +399,8 @@ def main() -> None:
     )
 
     ##----- Yield df merging
-    #remove certain rows
-    new_yield_df = remove_rows(new_yield_df)
 
-    # join 2017 data to yield dataset
+    # join climate data to yield dataset
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
     
     yield_with_climate_df = new_yield_df.merge(
@@ -342,6 +428,10 @@ def main() -> None:
         sort = False,
         validate = "many_to_one"
     )
+
+    #remove certain rows
+    yield_with_climate_df = remove_rows(yield_with_climate_df)
+    summarize_dataset("Yield with climate and soil data", yield_with_climate_df)
 
     dataframes.append(("yield_with_climate", yield_with_climate_df))
 

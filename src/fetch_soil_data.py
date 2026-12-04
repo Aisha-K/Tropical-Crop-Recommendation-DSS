@@ -58,11 +58,22 @@ def load_districts(path: Path = DISTRICT_MAP_FILE) -> list[dict[str, Any]]:
     return districts
 
 
-def mean_raster_value(raster: rasterio.io.DatasetReader, geometry: dict[str, Any]) -> float:
+def mean_raster_value(
+    raster: rasterio.io.DatasetReader,
+    geometry: dict[str, Any],
+    *,
+    all_touched: bool = False,
+) -> float:
     """Return the mean of valid raster pixels covered by a district geometry."""
     raster_geometry = transform_geom("EPSG:4326", raster.crs, geometry)
     try:
-        clipped, _ = mask(raster, [raster_geometry], crop=True, filled=False)
+        clipped, _ = mask(
+            raster,
+            [raster_geometry],
+            crop=True,
+            filled=False,
+            all_touched=all_touched,
+        )
     except ValueError as exc:
         # A district may not overlap a particular raster's footprint.
         if "do not overlap" in str(exc).lower():
@@ -95,7 +106,14 @@ def get_soil_averages(
             if raster.crs is None:
                 raise ValueError(f"Raster has no coordinate reference system: {raster_path}")
             for row, feature in zip(rows, districts):
-                row[property_name] = mean_raster_value(raster, feature["geometry"])
+                if feature["district"] == "Putatan":
+                    row[property_name] = mean_raster_value(
+                        raster, feature["geometry"], all_touched=True
+                    )
+                else:
+                    row[property_name] = mean_raster_value(
+                        raster, feature["geometry"]
+                    )
         print(f"Calculated {property_name} averages from {raster_path.name}")
 
     return pd.DataFrame(rows, columns=["district", *soil_data_files.keys()])
