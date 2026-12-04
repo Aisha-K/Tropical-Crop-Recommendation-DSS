@@ -110,6 +110,100 @@ def append_weather_data(
     return len(new_rows)
 
 
+def print_weather_data_counts(
+    weather_file: Path = RAW_DATA_DIR / "weather_df_api_2016_2024.csv",
+) -> pd.DataFrame:
+    """Print day counts for each district/year and identify missing coverage.
+
+    Counts are based on distinct parsed dates, so duplicate rows for a
+    district and date do not inflate the reported number of days.
+    """
+    weather_file = Path(weather_file)
+    if not weather_file.exists():
+        raise FileNotFoundError(f"Weather data file not found: {weather_file}")
+
+    weather_data = pd.read_csv(weather_file)
+    required_columns = {"district", "date"}
+    missing_columns = required_columns - set(weather_data.columns)
+    if missing_columns:
+        raise ValueError(
+            f"Expected columns {sorted(required_columns)} in {weather_file}; "
+            f"missing {sorted(missing_columns)}"
+        )
+
+    location_columns = [
+        column for column in ("state", "district") if column in weather_data.columns
+    ]
+    expected_years = list(range(2016, 2025))
+    weather_data["_parsed_date"] = pd.to_datetime(
+        weather_data["date"], errors="coerce"
+    )
+    invalid_date_count = int(weather_data["_parsed_date"].isna().sum())
+    weather_data["_year"] = weather_data["_parsed_date"].dt.year
+    valid_data = weather_data.loc[
+        weather_data["_parsed_date"].notna()
+        & weather_data["_year"].isin(expected_years)
+    ].copy()
+
+    locations = (
+        weather_data[location_columns]
+        .dropna(subset=["district"])
+        .drop_duplicates()
+        .sort_values(location_columns)
+    )
+    location_index = pd.MultiIndex.from_frame(locations[location_columns])
+    if valid_data.empty:
+        counts_by_year = pd.DataFrame(
+            0, index=location_index, columns=expected_years
+        )
+    else:
+        counts_by_year = (
+            valid_data.groupby(location_columns + ["_year"])["_parsed_date"]
+            .nunique()
+            .unstack("_year", fill_value=0)
+            .reindex(index=location_index, columns=expected_years, fill_value=0)
+        )
+    counts_by_year.columns = [str(year) for year in counts_by_year.columns]
+    district_counts = locations.merge(
+        counts_by_year.reset_index(), on=location_columns, how="left"
+    )
+    year_columns = [str(year) for year in expected_years]
+    district_counts[year_columns] = district_counts[year_columns].fillna(0).astype(int)
+    district_counts["all_years_present"] = district_counts[year_columns].gt(0).all(axis=1)
+    district_counts["missing_years"] = district_counts[year_columns].apply(
+        lambda row: ", ".join(
+            year for year in year_columns if row[year] == 0
+        ),
+        axis=1,
+    )
+
+    print(f"Weather coverage in {weather_file}")
+    print(f"Districts found: {len(district_counts)}")
+    print(f"Rows with invalid dates: {invalid_date_count}")
+    print("Distinct weather days per district and year:")
+    print(district_counts.to_string(index=False))
+
+    yearly_counts = []
+    for year in expected_years:
+        counts = district_counts[str(year)]
+        yearly_counts.append({
+            "year": year,
+            "calendar_days": 366 if pd.Timestamp(year=year, month=12, day=31).is_leap_year else 365,
+            "districts_with_data": int(counts.gt(0).sum()),
+            "districts_missing": int(counts.eq(0).sum()),
+            "total_district_days": int(counts.sum()),
+            "min_days_per_district": int(counts.min()) if len(counts) else 0,
+            "max_days_per_district": int(counts.max()) if len(counts) else 0,
+        })
+    print("\nYearly coverage summary:")
+    print(pd.DataFrame(yearly_counts).to_string(index=False))
+    print(
+        f"\nDistricts with all years present: "
+        f"{int(district_counts['all_years_present'].sum())}/{len(district_counts)}"
+    )
+    return district_counts
+
+
 def get_climate_data(
     district_df: pd.DataFrame,
     start_date: str,

@@ -7,6 +7,8 @@ from typing import Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from fetch_climate_data import print_weather_data_counts
+
 
 DATA_FILENAME = "yield_with_climate_cleaned.csv"
 TARGET_COLUMNS = ("yield",)
@@ -141,6 +143,9 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
         "clay",
 	]
 
+	#print the districts that have been dropped due to missing values in the required columns
+	districts_before_drop = frame["district"].unique()
+
 	before_drop = len(frame)
 	print(f"lenght before dropping rows with nan {before_drop}")
 	frame = (
@@ -150,6 +155,11 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 	)
 	after_drop = len(frame)
 	print(f"lenght after dropping rows with nan is {after_drop}")
+
+	#districts after
+	districts_after_drop = frame["district"].unique()
+	dropped_districts = set(districts_before_drop) - set(districts_after_drop)
+	print(f"Dropped districts due to missing values in required columns: {dropped_districts}")
 
 	if before_drop-after_drop > len(frame)*0.1:
 		print(f"Warning: Dropped {before_drop-after_drop} rows ({(before_drop-after_drop)/len(frame)*100:.2f}%) due to missing values in required columns. CHECK FETCHED DATASETS.")
