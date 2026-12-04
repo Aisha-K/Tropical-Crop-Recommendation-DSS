@@ -109,7 +109,7 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 	if target_col == "yield" and "crop_species" in frame.columns:
 		frame = remove_yield_outliers_by_species(
 			frame, yield_col=target_col, crop_col="crop_species",
-			iqr_multiplier=10, min_group_size=4,
+			iqr_multiplier=5, min_group_size=4,
 		)
 
 	print(f"After removing extreme yield outliers, {len(frame)} rows remain.")
@@ -123,12 +123,37 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 
 	frame.columns = [str(column).strip() for column in frame.columns]
 
-	target = frame.pop(target_col) if target_col is not None else None
+	columns_to_check = [
+		"crop_species", "crop_type", "district","state",
+        #'temperature_range',
+        'avg_temp_max',
+        'avg_temp_min',
+        #"diff_from_maxtmp",
+        #"diff_from_mintmp",
+        "total_rainfall",
+        'et0_fao_evapotranspiration',
+        'shortwave_radiation_sum',
+        #"ph_diff", 
+        "pH",
+        "soc",
+        "cec",
+        "nitrogen",
+        "clay",
+	]
 
-	print(f"lenght before dropping nan rows is {len(frame)}")
-	frame = frame.replace([np.inf, -np.inf], np.nan).dropna(axis=1, how="all")
-	print(f"lenght after dropping nan rows is {len(frame)}")
-    
+	before_drop = len(frame)
+	print(f"lenght before dropping rows with nan {before_drop}")
+	frame = (
+		frame
+		.replace([np.inf, -np.inf], np.nan)
+		.dropna(subset=columns_to_check)
+	)
+	after_drop = len(frame)
+	print(f"lenght after dropping rows with nan is {after_drop}")
+
+	if before_drop-after_drop > len(frame)*0.1:
+		print(f"Warning: Dropped {before_drop-after_drop} rows ({(before_drop-after_drop)/len(frame)*100:.2f}%) due to missing values in required columns. CHECK FETCHED DATASETS.")
+
     #new column
 	frame["temperature_range"] = (
 			pd.to_numeric(frame['avg_temp_max'], errors="coerce") - pd.to_numeric(frame['avg_temp_min'], errors="coerce")
@@ -139,8 +164,9 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 	frame['diff_from_maxtmp'] = frame['TOPMX'] - frame['avg_temp_max']
 	frame['diff_from_mintmp'] = frame['avg_temp_min'] - frame['TOPMN']
 
+	target = frame.pop(target_col) if target_col is not None else None
 	target = pd.to_numeric(target, errors="coerce")
-		
+	
 	return frame, target
 
 
