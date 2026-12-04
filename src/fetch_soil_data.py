@@ -116,6 +116,15 @@ def get_soil_averages(
                     )
         print(f"Calculated {property_name} averages from {raster_path.name}")
 
+    rows_by_district = {row["district"]: row for row in rows}
+    if "W.P. Labuan" in rows_by_district:
+        if "Beaufort" not in rows_by_district:
+            raise ValueError("Cannot fill W.P. Labuan soil data: Beaufort is missing")
+        for property_name in soil_data_files:
+            rows_by_district["W.P. Labuan"][property_name] = rows_by_district[
+                "Beaufort"
+            ][property_name]
+
     return pd.DataFrame(rows, columns=["district", *soil_data_files.keys()])
 
 
