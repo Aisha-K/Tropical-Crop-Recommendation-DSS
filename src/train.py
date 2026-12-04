@@ -284,7 +284,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     ])
     numerical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
-        #("scaler", StandardScaler()), #no need
+       # ("scaler", StandardScaler()), #necessary for non-tree models
     ])
     preprocessor = ColumnTransformer([
         ("categorical", categorical_pipeline, categorical_features),
@@ -456,8 +456,34 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         ]),
         # func=np.log1p,
         # inverse_func=np.expm1
+        transformer=StandardScaler()
     )
 
+    knn_model = TransformedTargetRegressor(
+        regressor=Pipeline([
+        ('preprocessor', preprocessor),
+        ('model', KNeighborsRegressor(
+            n_neighbors=5,
+            weights='distance',
+            metric='minkowski',
+            p=2
+        ))
+    ]),
+    )
+
+    svm_model = TransformedTargetRegressor(
+        regressor=Pipeline([
+        ('preprocessor', preprocessor),
+        ('model', SVR(
+            kernel='rbf',
+            C=10,
+            epsilon=0.1,
+            gamma='scale'
+        ))
+    ]),
+        transformer=StandardScaler()
+
+    )
 
     ensemble = VotingRegressor(
         estimators=[
@@ -471,10 +497,12 @@ def create_models( cat_features_i, numerical_features, categorical_features):
 
     models = {
         #"Ensemble": ensemble, 
-        "Linear Regression": linear_model,
+        #"Linear Regression": linear_model,
         #"Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
-        #"Extra Trees Regressor": extra_trees_model,
+        #"svm": svm_model,
+        "KNN": knn_model,
+        "Extra Trees Regressor": extra_trees_model,
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
@@ -596,13 +624,64 @@ def perform_5_fold_eval(models_list, X, y, kf):
     return results_df, feature_importance_results
 
 
+def print_temporal_species_results(oof_predictions, model_name):
+    """Print per-species metrics from combined temporal out-of-fold predictions."""
+    species_rows = []
+    for crop_species, crop_predictions in oof_predictions.groupby(
+        "crop_species", dropna=False
+    ):
+        actual = crop_predictions["actual"].to_numpy(dtype=float)
+        predicted = crop_predictions["y_pred"].to_numpy(dtype=float)
+        baseline = crop_predictions["baseline_pred"].to_numpy(dtype=float)
+        mae = mean_absolute_error(actual, predicted)
+        rmse = mean_squared_error(actual, predicted) ** 0.5
+        baseline_mae = mean_absolute_error(actual, baseline)
+        baseline_rmse = mean_squared_error(actual, baseline) ** 0.5
+        r2 = (
+            r2_score(actual, predicted)
+            if len(actual) > 1 and np.unique(actual).size > 1
+            else np.nan
+        )
+        baseline_r2 = (
+            r2_score(actual, baseline)
+            if len(actual) > 1 and np.unique(actual).size > 1
+            else np.nan
+        )
+        species_rows.append({
+            "crop_species": crop_species,
+            "n_validation": len(crop_predictions),
+            "validation_years": ", ".join(
+                map(str, sorted(crop_predictions["validation_year"].unique()))
+            ),
+            "MAE": mae,
+            "RMSE": rmse,
+            "NRMSE": mean_normalized_rmse(actual, predicted),
+            "R2": r2,
+            "Baseline_MAE": baseline_mae,
+            "Baseline_RMSE": baseline_rmse,
+            "Baseline_NRMSE": mean_normalized_rmse(actual, baseline),
+            "Baseline_R2": baseline_r2,
+            "MAE_improvement_pct": (
+                100 * (baseline_mae - mae) / baseline_mae if baseline_mae else np.nan
+            ),
+            "actual_mean": np.mean(actual),
+            "actual_median": np.median(actual),
+        })
+
+    species_results = pd.DataFrame(species_rows).sort_values(
+        "MAE_improvement_pct", ascending=False, na_position="last"
+    )
+    print(f"Per-species temporal out-of-fold results for {model_name}:")
+    print(species_results.to_string(index=False, float_format=lambda value: f"{value:.4f}"))
+
+
 def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evaluation_set=""):
     """Evaluate models with four expanding-window, year-based validation folds."""
     temporal_folds = [
-        (range(2018, 2021), 2021),
-        (range(2018, 2022), 2022),
-        (range(2018, 2023), 2023),
-        (range(2018, 2024), 2024),
+        (range(2017, 2021), 2021),
+        (range(2017, 2022), 2022),
+        (range(2017, 2023), 2023),
+        (range(2017, 2024), 2024),
     ]
     year_values = pd.to_numeric(pd.Series(years, index=X.index), errors="coerce")
     fold_rows = []
@@ -611,6 +690,7 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
     for model_name, model in models_list.items():
         model_fold_rows = []
         model_fold_importances = []
+        model_fold_predictions = []
         print(f"\n4-fold expanding-window temporal evaluation: {model_name}")
 
         for fold_number, (training_years, validation_year) in enumerate(temporal_folds, start=1):
@@ -641,6 +721,12 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
             baseline_predictions = predict_crop_mean_baseline(
                 X_train, y_train, X_validation
             )
+            fold_predictions = predictions.copy()
+            fold_predictions["baseline_pred"] = baseline_predictions
+            fold_predictions["Fold"] = fold_number
+            fold_predictions["validation_year"] = validation_year
+            model_fold_predictions.append(fold_predictions)
+
             baseline_mae = mean_absolute_error(y_validation, baseline_predictions)
             baseline_rmse = mean_squared_error(y_validation, baseline_predictions) ** 0.5
             model_nrmse = mean_normalized_rmse(
@@ -691,12 +777,15 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
                 f"R²={baseline_r2:.4f}"
             )
 
+        combined_oof_predictions = pd.concat(model_fold_predictions, ignore_index=True)
+        #print_temporal_species_results(combined_oof_predictions, model_name)
+
         fold_metrics = pd.DataFrame(model_fold_rows)
         average_row = {
             "Evaluation set": evaluation_set,
             "Model": model_name,
             "Fold": "Average across 4 folds",
-            "Training years": "2018-2024 expanding window",
+            "Training years": "2017-2024 expanding window",
             "Validation year": "2021-2024",
             "MAE": fold_metrics["MAE"].mean(),
             "RMSE": fold_metrics["RMSE"].mean(),
@@ -836,7 +925,7 @@ def main() -> None:
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY.pkl")
     print("Model saved: CatBoost_final_MY.pkl")
-
+    
     #----------------------------------- second model: advanced, general model
     print("Second model: Adv general model") 
     
@@ -882,49 +971,49 @@ def main() -> None:
     joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_adv.pkl")
 
     #----------------------------------- third model, advanced MY model
-    print("Third model: Advanced Malaysian model")
+    # print("Third model: Advanced Malaysian model")
 
-    # features
-    categorical_features = [ "crop_species", "crop_type", "district","state"]
-    numerical_features = [
-        'temperature_range',
-        'avg_temp_max',
-        'avg_temp_min',
-        "diff_from_maxtmp",
-        "diff_from_mintmp",
-        "total_rainfall",
-        'et0_fao_evapotranspiration',
-        'shortwave_radiation_sum',
-        "ph_diff", 
-        "pH",
-        "soc",
-        "cec",
-        "nitrogen",
-        "clay",
-    ]
+    # # features
+    # categorical_features = [ "crop_species", "crop_type", "district","state"]
+    # numerical_features = [
+    #     'temperature_range',
+    #     'avg_temp_max',
+    #     'avg_temp_min',
+    #     "diff_from_maxtmp",
+    #     "diff_from_mintmp",
+    #     "total_rainfall",
+    #     'et0_fao_evapotranspiration',
+    #     'shortwave_radiation_sum',
+    #     "ph_diff", 
+    #     "pH",
+    #     "soc",
+    #     "cec",
+    #     "nitrogen",
+    #     "clay",
+    # ]
 
-    #limit columns in X to only those in categorical_features and numerical_features
-    X = X_orig[categorical_features + numerical_features + ['year']]
+    # #limit columns in X to only those in categorical_features and numerical_features
+    # X = X_orig[categorical_features + numerical_features + ['year']]
 
-    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced MY model",categorical_features, numerical_features, 
-                results_df, feature_importance, temporal_results, temporal_feature_importances)
+    # results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced MY model",categorical_features, numerical_features, 
+    #             results_df, feature_importance, temporal_results, temporal_feature_importances)
 
 
-    #save final best model
-    model = CatBoostRegressor(
-        iterations=500, 
-        learning_rate=0.05, 
-        depth=8, 
-        #l2_leaf_reg=5, 
-        loss_function="RMSE",
-        verbose=0,
-        random_seed=42,
-        cat_features=categorical_features
-    )
+    # #save final best model
+    # model = CatBoostRegressor(
+    #     iterations=500, 
+    #     learning_rate=0.05, 
+    #     depth=8, 
+    #     #l2_leaf_reg=5, 
+    #     loss_function="RMSE",
+    #     verbose=0,
+    #     random_seed=42,
+    #     cat_features=categorical_features
+    # )
 
-    X = X.drop(columns=["year"])
-    model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY_adv.pkl")
+    # X = X.drop(columns=["year"])
+    # model = model.fit(X, y)
+    # joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY_adv.pkl")
 
 
     #----------------------------------- output results
