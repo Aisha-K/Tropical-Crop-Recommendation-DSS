@@ -14,11 +14,11 @@ import numpy as np
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.svm import SVR
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler, MinMaxScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LinearRegression, Ridge, ElasticNet
 from sklearn.tree import DecisionTreeRegressor
-from sklearn.ensemble import RandomForestRegressor, VotingRegressor , AdaBoostRegressor, GradientBoostingRegressor, ExtraTreesRegressor, HistGradientBoostingRegressor
+from sklearn.ensemble import RandomForestRegressor, StackingRegressor, VotingRegressor , AdaBoostRegressor, BaggingRegressor, GradientBoostingRegressor, ExtraTreesRegressor, HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.compose import make_column_transformer
@@ -276,6 +276,7 @@ class CloneableCatBoostRegressor(CatBoostRegressor):
             **{k: copy.deepcopy(v) for k, v in params.items()}
         )
 
+
 def create_models( cat_features_i, numerical_features, categorical_features):
     #create pipeline first
     categorical_pipeline = Pipeline([
@@ -284,7 +285,8 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     ])
     numerical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
-       # ("scaler", StandardScaler()), #necessary for non-tree models
+        #("scaler", StandardScaler()), #necessary for non-tree models
+        #("scaler", MinMaxScaler()), #try normalization
     ])
     preprocessor = ColumnTransformer([
         ("categorical", categorical_pipeline, categorical_features),
@@ -403,10 +405,10 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     # )
 
     catboost_model_ensemble = CloneableCatBoostRegressor(
-        iterations=500, #500, 1000
-        learning_rate=0.05, # 0.03, 1
-        depth=8, # 4, 6, 8
-        #l2_leaf_reg=5, #3,5,10
+        iterations=400, 
+        learning_rate=0.05, 
+        depth=8, 
+        #l2_leaf_reg=5, 
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
@@ -447,8 +449,8 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         regressor=Pipeline([
             ('preprocessor', preprocessor),
             ('model', ExtraTreesRegressor(
-                n_estimators=300,
-                max_features=1.0,
+                n_estimators=200,
+                max_features=0.5,
                 min_samples_leaf=2,
                 random_state=42,
                 n_jobs=-1
@@ -469,6 +471,26 @@ def create_models( cat_features_i, numerical_features, categorical_features):
             p=2
         ))
     ]),
+        transformer=StandardScaler()
+    )
+
+    bagged_knn_model = TransformedTargetRegressor(
+        regressor=Pipeline([
+            ("preprocessor", preprocessor),
+            ("model", BaggingRegressor(
+                estimator=KNeighborsRegressor(
+                    n_neighbors=5,
+                    weights="distance",
+                    metric="minkowski",
+                    p=2,
+                ),
+                n_estimators=10,
+                max_samples=0.8,
+                bootstrap=True,
+                n_jobs=-1,
+                random_state=42,
+            )),
+        ]),
     )
 
     svm_model = TransformedTargetRegressor(
@@ -488,27 +510,39 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     ensemble = VotingRegressor(
         estimators=[
             ("catboost_e", catboost_model_ensemble),
-            ("linear", linear_model),
-            ("LightGBM", lightgbm_model),
+            ("kNN", knn_model),
+            ("ETR", extra_trees_model),
         ],
         weights=[1, 1, 1],
         n_jobs=-1
     )
 
+    ensemble_stacking = StackingRegressor(
+        estimators=[
+            ("catboost_e", catboost_model_ensemble),
+            ("kNN", knn_model),
+            ("ETR", extra_trees_model),
+        ],
+        final_estimator=Ridge(alpha=1.0),
+        n_jobs=-1
+    )
+
     models = {
-        #"Ensemble": ensemble, 
+        "Ensemble": ensemble, #0.57, 
+        #"Ensemble Stacking": ensemble_stacking,
         #"Linear Regression": linear_model,
         #"Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
         #"svm": svm_model,
-        "KNN": knn_model,
-        "Extra Trees Regressor": extra_trees_model,
+        "KNN": knn_model, # 0.55, 0.53
+        #"Bagged KNN": bagged_knn_model,  # 0.55, 0.53
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
         #"Gradient Boosting": gradient_boosting_model,
-        "XGBoost": xgboost_model, 
-        "LightGBM": lightgbm_model, 
-        "CatBoost": catboost_model 
+        #"XGBoost": xgboost_model,
+        #"LightGBM": lightgbm_model,
+        "CatBoost": catboost_model,  #0.54, 0.51
+        "Extra Trees Regressor": extra_trees_model, #0.53, 
     }
 
     return models
@@ -932,14 +966,17 @@ def main() -> None:
     # features
     categorical_features = [ "crop_species", "crop_type"]
     numerical_features = [
-       'temperature_range',
-        'avg_temp_max',
-        'avg_temp_min',
-        "diff_from_maxtmp",
-        "diff_from_mintmp",
-        "total_rainfall",
-        'et0_fao_evapotranspiration',
-        'shortwave_radiation_sum',
+        # 'temperature_range',
+        # 'avg_temp_max',
+        # 'avg_temp_min',
+        # "diff_from_maxtmp",
+        # "diff_from_mintmp",
+        #"rainfall_mean",
+        #'et0_fao_evapotranspiration',
+        #'shortwave_radiation_sum',
+        #"rain_days",
+        #"heavy_rain_days",
+        #"xtrm_rain_days",
         "ph_diff", 
         "pH",
         "soc",
@@ -981,7 +1018,7 @@ def main() -> None:
     #     'avg_temp_min',
     #     "diff_from_maxtmp",
     #     "diff_from_mintmp",
-    #     "total_rainfall",
+    #     "rain_mean",
     #     'et0_fao_evapotranspiration',
     #     'shortwave_radiation_sum',
     #     "ph_diff", 

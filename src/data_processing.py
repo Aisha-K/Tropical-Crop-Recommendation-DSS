@@ -69,21 +69,29 @@ def list_crop_values(name: str, df: pd.DataFrame) -> None:
 
 
 def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.DataFrame:
-    """Aggregate the five daily climate variables to annual means per district."""
+    """Aggregate annual climate means and precipitation-threshold day counts."""
+    climate_df = climate_df.copy()
     climate_df["year"] = pd.to_datetime(climate_df["date"]).dt.year
+    daily_rainfall = pd.to_numeric(climate_df["rain_sum"], errors="coerce")
+    climate_df["rain_days"] = daily_rainfall.ge(5).fillna(False).astype(int)
+    climate_df["heavy_rain_days"] = daily_rainfall.ge(50).fillna(False).astype(int)
+    climate_df["xtrm_rain_days"] = daily_rainfall.ge(100).fillna(False).astype(int)
     annual_averages = climate_df.groupby(["district", "year"], as_index=False).agg({
         "temperature_2m_max": "mean",
         "temperature_2m_min": "mean",
         "rain_sum": "mean",
         "et0_fao_evapotranspiration": "mean",
         "shortwave_radiation_sum": "mean",
+        "rain_days": "sum",
+        "heavy_rain_days": "sum",
+        "xtrm_rain_days": "sum",
     })
 
     # Rename columns for clarity
     annual_averages.rename(columns={
         "temperature_2m_max": "avg_temp_max",
         "temperature_2m_min": "avg_temp_min",
-        "rain_sum": "total_rainfall",
+        "rain_sum": "rainfall_mean",
     }, inplace=True)
 
     return annual_averages
@@ -268,7 +276,7 @@ def remove_rows(df):
 		"crop_species", "crop_type", "district","state",
         'avg_temp_max',
         'avg_temp_min',
-        "total_rainfall",
+        "rainfall_mean",
         'et0_fao_evapotranspiration',
         'shortwave_radiation_sum',
         "pH",
