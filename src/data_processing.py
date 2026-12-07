@@ -267,11 +267,11 @@ def remove_rows(df):
     df = df[df['crop_species']!="kelulut_bee"] #bees are not a plant
     df = df[df['crop_species']!="mushroom"] #unsure which species
     df = df[df['crop_species']!="basil"] #unsure which species
+    df = df[df['crop_species']!="henna"] # predicted yield xtremely unreasonable
     
     #low R2, test removing these crops from the dataset
     #df = df[df['crop_species']!="nutmeg"]
     #df = df[df['crop_species']!="great_moringa"]
-    #df = df[df['crop_species']!="henna"]
     #df = df[df['crop_species']!="areca_nut"]
     
     columns_to_check = [

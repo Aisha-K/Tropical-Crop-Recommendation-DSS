@@ -1,10 +1,13 @@
-# Malaysian Crop Recommendation DSS — Starter
+# Malaysian/Tropical Crop Recommendation DSS — Starter
 
 A Streamlit starter application for a master's thesis crop-recommendation
-Decision Support System (DSS) for tropical regions. This project aims to
-cover research gaps by creating a hybrid DSS combining yield prediction, with price estimatation, and ecological suitability  to provide
+Decision Support System (DSS). This project aims to
+cover research gaps by creating a hybrid DSS combining yield prediction,  price estimatation, and ecological suitability  to provide
 recommendations to farmers for crops to grow on their soil. Furthermore, it is trained on
-Malaysian data to provide a model for tropical climates.
+Malaysian data to provide a model for tropical climates with tropical crops. A total of XX crops are considered.
+
+
+Note: District-level data is used for yield prediction, reducing accuracy. Price predictions is limited to crops available in FAMA 2026 data.
 
 ## Design
 
@@ -46,8 +49,8 @@ python main.py
 Run with ONE of the following commands:
 
 ```cmd
-streamlit ./streamlit/run app.py
-python -m streamlit run ./streamlit/app.py
+streamlit ./streamlit/run 0_Main_Model.py
+python -m streamlit run ./streamlit/0_Main_Model.py
 ```
 
 
@@ -80,18 +83,13 @@ crop_recommendation_dss/
 ├── src/
 │   └── [main python sripts]
 ├── streamlit/
-│   ├── .streamlit/
-│   ├── app.py
-│   ├── pages/
-│   ├── static/
-│   └── utils/
+│   └── [all scripts for the streamlit GUI]
 ├── requirements.txt
 └── README.md
 ```
 
 ## Future work
 
-- Retrieve crop production/area (yield) farm-level data, or verifiable data with more information
+- Retrieve crop production/area (yield) with farm-level data, or  data with more information such as type of farm, dates, soil conditions, etc.
 - Find + incorporate more price data
 - Incorporate NPK
-- Weather forecasting instead of historical data

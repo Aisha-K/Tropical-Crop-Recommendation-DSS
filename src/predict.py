@@ -254,9 +254,15 @@ def rank_by_suitability_and_yield(yield_df: pd.DataFrame) -> pd.DataFrame:
         * 0.5
         + ranked["yield_score"] * 0.5
     )
-    return ranked.sort_values(
+    ranked = ranked.sort_values(
         "composite_score", ascending=False, na_position="last"
     ).head(10).reset_index(drop=True)
+    ranked["predicted_yield"] = pd.to_numeric(
+        ranked["predicted_yield"], errors="coerce"
+    ).round(1)
+    ranked["predicted_yield_t_ha"] = ranked["predicted_yield_t_ha"].round(1)
+    ranked["composite_score"] = ranked["composite_score"].round(1)
+    return ranked
 
 
 def rank_by_suitability_and_revenue(
@@ -302,9 +308,15 @@ def rank_by_suitability_and_revenue(
         ranked["eco_score_normalized"] * 0.5
         + ranked["revenue_score"] * 0.5
     )
-    return ranked.sort_values(
+    ranked = ranked.sort_values(
         "composite_score", ascending=False, na_position="last"
     ).head(10).reset_index(drop=True)
+    ranked["predicted_yield"] = pd.to_numeric(
+        ranked["predicted_yield"], errors="coerce"
+    ).round(1)
+    ranked["predicted_yield_t_ha"] = ranked["predicted_yield_t_ha"].round(1)
+    ranked["composite_score"] = ranked["composite_score"].round(1)
+    return ranked
 
 
 def min_max_normalize_100(values: pd.Series) -> pd.Series:

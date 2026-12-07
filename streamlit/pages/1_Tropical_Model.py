@@ -16,7 +16,8 @@ from predict import combined_dss_adv
 
 st.set_page_config(page_title="General model | Cropwise", page_icon="🧪", layout="wide")
 st.title("🧪 Cropwise: Tropical Model")
-st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield.")
+st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield."
+           "Fertilization is assumed.")
 
 with st.form("advanced_model_form"):
     st.subheader("Location coordinates")
@@ -114,7 +115,7 @@ if results is not None:
             "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
-            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
+            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
         },
     )
 

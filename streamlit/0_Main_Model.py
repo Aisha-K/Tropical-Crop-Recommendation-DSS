@@ -44,7 +44,8 @@ def load_locations() -> pd.DataFrame:
 
 
 st.title("🌱 Cropwise: Malaysia Model")
-st.caption("Malaysian crop recommendations shaped by local climate, soil, yield, and market data.")
+st.caption("A model for Malaysia, ranking crop options by soil suitability and relative yield."
+           "Fertilization according to local practices is assumed")
 
 st.subheader("Your farm")
 st.write("Choose your location and farm size to see the ten strongest crop options.")
@@ -154,7 +155,7 @@ if results is not None and not results.empty:
             "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
-            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
+            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
         },
     )
     st.caption("Composite score is the equal-weight average of EcoCrop suitability and relative yield scores.")

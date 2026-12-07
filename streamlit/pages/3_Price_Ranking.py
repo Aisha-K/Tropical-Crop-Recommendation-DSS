@@ -15,7 +15,7 @@ from predict import combined_price_dss_MY
 
 
 st.set_page_config(
-    page_title="Price ranking: all crops | Cropwise",
+    page_title="💰 Price ranking: select crops | Cropwise",
     page_icon="💰",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -43,8 +43,8 @@ def load_locations() -> pd.DataFrame:
 
 st.title("Price ranking: all crops")
 st.caption(
-    "The Malaysian model estimates yields for all crops. Crops without a 2026 FAMA annual "
-    "average price are removed before ranking by EcoCrop suitability and estimated revenue."
+    "A model for Malaysia crop recommendation incorporting revenue estimation using wholesale price averages"
+    "*For select (19) crops only*."
 )
 
 st.subheader("Your farm")
@@ -154,13 +154,13 @@ if results is not None and not results.empty:
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
             "Revenue score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
-            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
-            "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.2f"),
-            "FAMA annual average price (RM/kg)": st.column_config.NumberColumn(format="RM %.2f"),
+            "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
+            "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
+            "FAMA annual average price (RM/kg)": st.column_config.NumberColumn(format="RM %.1f"),
             "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
     )
     st.caption(
         "Composite score = 50% normalized EcoCrop suitability + 50% normalized estimated revenue. "
-        "Revenue uses the Malaysian model's predicted yield, farm size, and 2026 FAMA annual average price."
+        "Revenue uses the Malaysian model's predicted yield, farm size, and 2026 FAMA WHOLESALE annual average price."
     )
