@@ -16,7 +16,7 @@ from predict import combined_dss_adv
 
 st.set_page_config(page_title="General model | Cropwise", page_icon="🧪", layout="wide")
 st.title("🧪 Cropwise: Tropical Model")
-st.caption("A model for tropical regions, rank crop options using soil conditions, predicted yield, and prices.")
+st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield.")
 
 with st.form("advanced_model_form"):
     st.subheader("Location coordinates")
@@ -92,9 +92,8 @@ if results is not None:
         "ScientificName": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
-        "price": "Price (RM/kg)",
-        "estimated_revenue_rm": "Estimated revenue (RM)",
-        "farm_yield_tonnes": "Farm yield (tonnes)",
+        "relative_yield_deviation_pct": "Yield deviation (%)",
+        "yield_score": "Yield score",
     }).copy()
     display_results["Scientific name"] = display_results["Scientific name"].replace(
         {"None": pd.NA, "none": pd.NA, "nan": pd.NA, "": pd.NA}
@@ -102,26 +101,24 @@ if results is not None:
     display_results["Crop"] = display_results["Crop"].astype(str).str.replace(
         "_", " ", regex=False
     )
-    display_results["Composite score (0–100)"] = results["composite_score"] * 100
+    display_results["Composite score (0–100)"] = results["composite_score"]
     st.dataframe(
         display_results[[
-            "Crop", "Scientific name", "Eco score",
+            "Crop", "Scientific name", "Eco score", "Yield deviation (%)", "Yield score",
             "Composite score (0–100)", "Predicted yield (t/ha)",
-            "Farm yield (tonnes)", "Estimated revenue (RM)",
         ]],
         use_container_width=True,
         hide_index=True,
         column_config={
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
+            "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
+            "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
-            "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.2f"),
-            "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
     )
 
 st.caption(
- "Composite score = 50% normalized EcoCrop suitability score + "
- "50% normalized estimated revenue. Revenue is calculated from 2026 wholesale price data and predicted yield, and may not reflect actual market conditions."
- "Yield data is a prediction based on the model's training data and may not reflect actual farm conditions."
+ "Composite score = 50% EcoCrop suitability score + 50% relative yield score. "
+ "Relative yield compares each predicted yield with its national mean for that crop."
 )

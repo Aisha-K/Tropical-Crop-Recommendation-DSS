@@ -7,10 +7,12 @@ import streamlit as st
 import requests
 from catboost import CatBoostRegressor
 
-ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "LightGBM_final_adv.pkl"
-GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "CatBoost_final_MY.pkl"
+ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "final_adv.pkl"
+GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "final_MY.pkl"
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
+ANNUAL_PRICE_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "commodity_prices_2026_annual_average.csv"
+YIELD_DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "yield_with_climate_cleaned.csv"
 #WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
 DISTRICT_LAT_LONG_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "district_lat_long_cleaned.csv"
 
@@ -26,6 +28,28 @@ def load_eco_suitability_data():
 @st.cache_resource
 def load_price_data():
     return pd.read_csv(PRICE_DF_PATH)
+
+
+@st.cache_resource
+def load_annual_average_price_data() -> pd.DataFrame:
+    """Load the FAMA annual average prices used by the price ranking page."""
+    return pd.read_csv(ANNUAL_PRICE_DF_PATH)
+
+
+@st.cache_resource
+def load_national_mean_yields() -> pd.Series:
+    """Calculate each crop's national yield as production / planted area."""
+    yield_data = pd.read_csv(
+        YIELD_DATA_PATH,
+        usecols=["crop_species", "production", "planted_area"],
+    )
+    totals = yield_data.groupby("crop_species")[
+        ["production", "planted_area"]
+    ].sum(min_count=1)
+    national_means = totals["production"].div(
+        totals["planted_area"].where(totals["planted_area"].gt(0))
+    )
+    return national_means.replace([np.inf, -np.inf], np.nan)
 
 # @st.cache_resource
 # def load_2027_weather_data():
@@ -173,57 +197,125 @@ def predict_yield_adv(crops, weather_features, soil_features):
         "soc", "cec", "nitrogen", "clay", "rain_mean",
     ]
     crop_data["predicted_yield"] = np.maximum(load_advanced_yield_model().predict(crop_data[features]), 0)
-    # Keep the EcoCrop-selected candidate set intact; revenue ranking happens later.
+    # Keep the EcoCrop-selected candidate set intact for combined scoring later.
     return crop_data.reset_index(drop=True)
 
 
-def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
-    price_df = load_price_data()
-    if "commodity_english" in price_df.columns:
-        price_df = price_df.rename(columns={"commodity_english": "crop_species"})
-    if "price_myr_per_kg" not in price_df.columns and "price" in price_df.columns:
-        price_df = price_df.rename(columns={"price": "price_myr_per_kg"})
+def calculate_relative_yield_deviation(
+    predicted_yield: pd.Series,
+    national_mean_yield: pd.Series,
+) -> pd.Series:
+    """Return predicted yield's percentage deviation from the national mean."""
+    national_mean = pd.to_numeric(national_mean_yield, errors="coerce")
+    predicted = pd.to_numeric(predicted_yield, errors="coerce")
+    return (predicted - national_mean).div(national_mean.where(national_mean.gt(0))) * 100
 
-    yield_df = yield_df.rename(columns={"predicted_yield": "yield"})
-    yield_df["predicted_yield_t_ha"] = yield_df["yield"]
-    yield_df["total_yield_tonnes"] = yield_df["yield"] * hectares
-    yield_df["farm_yield_tonnes"] = yield_df["total_yield_tonnes"]
-    yield_df = yield_df.merge(price_df, on="crop_species", how="left")
-    yield_df["price_myr_per_kg"] = pd.to_numeric(
-        yield_df["price_myr_per_kg"], errors="coerce"
-    )
-    # Keep the display alias used by existing Streamlit result tables.
-    yield_df["price"] = yield_df["price_myr_per_kg"]
-    yield_df["price_per_hectare"] = (
-        yield_df["price_myr_per_kg"] * 1000 * yield_df["yield"]
-    )
-    yield_df["estimated_revenue_rm"] = (
-        yield_df["price_myr_per_kg"] * 1000 * yield_df["total_yield_tonnes"]
-    )
 
-    def min_max_normalize(values: pd.Series) -> pd.Series:
-        values = pd.to_numeric(values, errors="coerce")
-        minimum = values.min()
-        maximum = values.max()
-        if pd.isna(minimum) or pd.isna(maximum):
-            return pd.Series(0.0, index=values.index)
-        if maximum == minimum:
-            return pd.Series(0.5, index=values.index)
-        return (values - minimum) / (maximum - minimum)
+def score_relative_yield_deviation(deviation: float) -> float:
+    """Map percentage yield deviation to the requested 0–100 score bands."""
+    if pd.isna(deviation):
+        return 50.0
+    if deviation < -50:
+        return 0
+    elif deviation < -25:
+        return 15
+    elif deviation < 0:
+        return 30
+    elif deviation < 25:
+        return 45
+    elif deviation < 50:
+        return 60
+    elif deviation < 75:
+        return 75
+    elif deviation <= 100:
+        return 90
+    else:
+        return 100
 
-    yield_df["ecocrop_score_normalized"] = min_max_normalize(
-        yield_df["overall_score"]
-    ).fillna(0.0)
-    yield_df["revenue_normalized"] = min_max_normalize(
-        yield_df["estimated_revenue_rm"]
-    ).fillna(0.0)
-    yield_df["composite_score"] = (
-        0.5 * yield_df["ecocrop_score_normalized"]
-        + 0.5 * yield_df["revenue_normalized"]
+
+def rank_by_suitability_and_yield(yield_df: pd.DataFrame) -> pd.DataFrame:
+    """Rank predicted crops by an equal blend of EcoCrop and relative yield."""
+    ranked = yield_df.copy()
+    ranked["predicted_yield_t_ha"] = pd.to_numeric(
+        ranked["predicted_yield"], errors="coerce"
     )
-    return yield_df.sort_values(
+    national_means = load_national_mean_yields()
+    ranked["national_mean_yield_t_ha"] = ranked["crop_species"].map(national_means)
+    ranked["relative_yield_deviation_pct"] = calculate_relative_yield_deviation(
+        ranked["predicted_yield_t_ha"], ranked["national_mean_yield_t_ha"]
+    )
+    ranked["yield_score"] = ranked["relative_yield_deviation_pct"].map(
+        score_relative_yield_deviation
+    )
+    ranked["composite_score"] = (
+        pd.to_numeric(ranked["overall_score"], errors="coerce")
+        .fillna(0.0)
+        .clip(0, 100)
+        * 0.5
+        + ranked["yield_score"] * 0.5
+    )
+    return ranked.sort_values(
         "composite_score", ascending=False, na_position="last"
     ).head(10).reset_index(drop=True)
+
+
+def rank_by_suitability_and_revenue(
+    yield_df: pd.DataFrame,
+    hectares: float,
+) -> pd.DataFrame:
+    """Add annual price, yield, and revenue fields, then rank EcoCrop + revenue."""
+    annual_prices = load_annual_average_price_data()
+    if "crop_species" not in annual_prices.columns:
+        annual_prices = annual_prices.rename(columns={"commodity_english": "crop_species"})
+    required_columns = {"crop_species", "annual_average_price"}
+    missing = required_columns - set(annual_prices.columns)
+    if missing:
+        raise ValueError(f"Annual price data is missing columns: {sorted(missing)}")
+
+    prices = annual_prices[[
+        column for column in (
+            "crop_species", "annual_average_price", "unit", "months_included", "source_names"
+        ) if column in annual_prices.columns
+    ]].drop_duplicates("crop_species").rename(
+        columns={"annual_average_price": "price_myr_per_kg"}
+    )
+    ranked = yield_df.merge(prices, on="crop_species", how="inner")
+    ranked["predicted_yield_t_ha"] = pd.to_numeric(
+        ranked["predicted_yield"], errors="coerce"
+    )
+    ranked["estimated_yield_tonnes"] = ranked["predicted_yield_t_ha"] * hectares
+    ranked["price_myr_per_kg"] = pd.to_numeric(
+        ranked["price_myr_per_kg"], errors="coerce"
+    )
+    ranked = ranked.dropna(subset=["price_myr_per_kg"]).copy()
+    ranked["estimated_revenue_rm"] = (
+        ranked["price_myr_per_kg"] * ranked["estimated_yield_tonnes"] * 1000
+    )
+
+    ranked["eco_score_normalized"] = min_max_normalize_100(
+        ranked["overall_score"]
+    )
+    ranked["revenue_score"] = min_max_normalize_100(
+        ranked["estimated_revenue_rm"]
+    )
+    ranked["composite_score"] = (
+        ranked["eco_score_normalized"] * 0.5
+        + ranked["revenue_score"] * 0.5
+    )
+    return ranked.sort_values(
+        "composite_score", ascending=False, na_position="last"
+    ).head(10).reset_index(drop=True)
+
+
+def min_max_normalize_100(values: pd.Series) -> pd.Series:
+    """Normalize numeric values to 0–100, using 50 when all values are equal."""
+    numeric = pd.to_numeric(values, errors="coerce")
+    minimum, maximum = numeric.min(), numeric.max()
+    if pd.isna(minimum) or pd.isna(maximum):
+        return pd.Series(np.nan, index=values.index)
+    if maximum == minimum:
+        return pd.Series(50.0, index=values.index)
+    return (numeric - minimum) / (maximum - minimum) * 100
 
 
 def combined_dss_MY(state, district, hectares, features_soil=None, features_weather=None):
@@ -245,7 +337,29 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
         district, features_soil, features_weather
     )
     yields = predict_yield_MY(ranked_crops, state, district, features_weather)
-    return get_yield_prices_ranked(yields, hectares)
+    return rank_by_suitability_and_yield(yields)
+
+
+def combined_price_dss_MY(
+    state,
+    district,
+    hectares,
+    features_soil=None,
+    features_weather=None,
+):
+    """Rank all crops with annual FAMA prices by EcoCrop and estimated revenue."""
+    suitability = get_ranked_suitability_MY(
+        district,
+        features_soil=features_soil,
+        features_weather=features_weather,
+    )
+    yields = predict_yield_MY(suitability, state, district, features_weather or {})
+    results = rank_by_suitability_and_revenue(yields, hectares)
+    scientific_names = load_eco_suitability_data().drop_duplicates(
+        "crop_species"
+    ).set_index("crop_species")["ScientificName"]
+    results["ScientificName"] = results["crop_species"].map(scientific_names)
+    return results
 
 
 def combined_dss_adv(
@@ -255,7 +369,7 @@ def combined_dss_adv(
     soil_features,
     weather_features=None,
 ):
-    """Rank suitable crops, then order the best ten by predicted farm revenue."""
+    """Rank suitable crops using EcoCrop suitability and relative yield."""
     if weather_features is None:
         # The advanced model uses fixed baseline climate inputs; the app does
         # not forecast weather or make an external climate API request.
@@ -282,7 +396,7 @@ def combined_dss_adv(
         on="crop_species",
         how="left",
     )
-    return get_yield_prices_ranked(yield_predictions, hectares)
+    return rank_by_suitability_and_yield(yield_predictions)
 
 def main():
  #user inputs  to test

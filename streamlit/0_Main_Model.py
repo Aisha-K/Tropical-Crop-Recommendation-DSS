@@ -89,7 +89,7 @@ submitted = st.button(
 )
 
 if submitted:
-    with st.spinner("Combining district suitability, yield, and price data…"):
+    with st.spinner("Combining district suitability and yield…"):
         try:
             soil_features = {
                 "soil_ph": soil_ph,
@@ -114,23 +114,20 @@ results = st.session_state.get("my_results")
 if results is not None and not results.empty:
     st.divider()
     st.subheader(f"Top 10 crops for {district}, {state}")
-    metric_cols = st.columns(3)
+    metric_cols = st.columns(2)
     best = results.iloc[0]
     metric_cols[0].metric("Top crop", str(best["crop_species"]).replace("_", " ").title())
     metric_cols[1].metric("Estimated yield", f"{best['predicted_yield_t_ha']:.2f} t/ha")
-    revenue = best.get("estimated_revenue_rm")
-    metric_cols[2].metric("Estimated farm revenue", f"RM {revenue:,.0f}" if pd.notna(revenue) else "Price unavailable")
 
     display = results.rename(columns={
         "crop_species": "Crop",
         "scientific_name": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
-        "farm_yield_tonnes": "Farm yield (tonnes)",
-        "price": "Price (RM/kg)",
-        "estimated_revenue_rm": "Estimated revenue (RM)",
+        "relative_yield_deviation_pct": "Yield deviation (%)",
+        "yield_score": "Yield score",
     })
-    display["Composite score (0–100)"] = results["composite_score"] * 100
+    display["Composite score (0–100)"] = results["composite_score"]
     if "Scientific name" in display.columns:
         scientific_names = (
             load_eco_suitability_data()
@@ -146,26 +143,25 @@ if results is not None and not results.empty:
     display["Crop"] = display["Crop"].astype(str).str.replace("_", " ", regex=False)
     columns = [
         column for column in [
-            "Crop", "Scientific name", "Eco score", "Composite score (0–100)", "Predicted yield (t/ha)",
-            "Farm yield (tonnes)", "Price (RM/kg)", "Estimated revenue (RM)",
+            "Crop", "Scientific name", "Eco score", "Yield deviation (%)", "Yield score",
+            "Composite score (0–100)", "Predicted yield (t/ha)",
         ] if column in display.columns
     ]
     st.dataframe(
         display[columns], use_container_width=True, hide_index=True,
         column_config={
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
+            "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
+            "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.2f"),
-            "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.2f"),
-            "Price (RM/kg)": st.column_config.NumberColumn(format="RM %.2f"),
-            "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
     )
-    st.caption("Revenue is an estimate based on the available crop price data and predicted yield.")
+    st.caption("Composite score is the equal-weight average of EcoCrop suitability and relative yield scores.")
 elif results is None:
     st.info("Enter your farm details above to get started.")
 
 st.caption(
-    "Composite score = 50% normalized EcoCrop suitability score + "
-    "50% normalized estimated revenue. Revenue is calculated from wholesale price data and predicted yield, and may not reflect actual market conditions."
+    "Composite score = 50% EcoCrop suitability score + "
+    "50% relative yield score. Relative yield compares each predicted yield with its national mean for that crop."
 )

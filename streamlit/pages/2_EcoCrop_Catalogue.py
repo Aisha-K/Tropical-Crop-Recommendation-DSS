@@ -46,7 +46,7 @@ st.dataframe(
 )
 
 st.caption(
-     "Composite score = 50% normalized EcoCrop suitability score + "
-     "50% normalized estimated revenue. Revenue is calculated from 2026 wholesale price data and predicted yield, and may not reflect actual market conditions."
-    "Yield data is a prediction based on the model's training data and may not reflect actual farm conditions."
+    "TOPMN = minimum optimal temperature for growth, TOPMX = maximum optimal temperature for growth, "
+    "PHOPMN = minimum optimal soil pH for growth, PHOPMX = maximum optimal soil pH for growth, "
+    "SAL = salinity tolerance (0–5), FER = fertility requirement (0–5)."
 )
