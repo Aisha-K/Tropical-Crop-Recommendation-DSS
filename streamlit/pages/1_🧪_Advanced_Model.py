@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -13,18 +14,9 @@ if str(SRC_DIR) not in sys.path:
 from predict import combined_dss_adv
 
 
-st.set_page_config(page_title="Advanced model | Cropwise", page_icon="🧪", layout="wide")
-st.title("🧪 Advanced model: tropical regions")
-st.caption("For all tropical regions, rank crop options using regional climate, soil conditions, predicted yield, and prices.")
-
-weather_mode = st.radio(
-    "Weather data source",
-    ["Self-load", "Enter manually"],
-    index=0,
-    horizontal=True,
-    help="Weather values load from the Open-Meteo Climate API by default.",
-)
-manual_weather = weather_mode == "Enter manually"
+st.set_page_config(page_title="General model | Cropwise", page_icon="🧪", layout="wide")
+st.title("🧪 Cropwise: Tropical Model")
+st.caption("A model for tropical regions, rank crop options using soil conditions, predicted yield, and prices.")
 
 with st.form("advanced_model_form"):
     st.subheader("Location coordinates")
@@ -35,15 +27,6 @@ with st.form("advanced_model_form"):
         longitude = st.number_input("Longitude", min_value=-180.0, max_value=180.0, value=102.0, step=0.01)
     with hectares_col:
         hectares = st.number_input("Farm size (hectares)", min_value=0.1, max_value=10000.0, value=1.0, step=0.1)
-
-    st.subheader("Climate forecast")
-    weather_col1, weather_col2, weather_col3 = st.columns(3)
-    with weather_col1:
-        avg_temp_max = st.number_input("Average maximum temperature (°C)", value=31.0, disabled=not manual_weather)
-    with weather_col2:
-        avg_temp_min = st.number_input("Average minimum temperature (°C)", value=23.0, disabled=not manual_weather)
-    with weather_col3:
-        total_rainfall = st.number_input("Total rainfall (mm/year)", min_value=0.0, value=2400.0, disabled=not manual_weather)
 
     st.subheader("Soil data")
     soil_col1, soil_col2, soil_col3, soil_col4, soil_col5, soil_col6, soil_col7 = st.columns(7)
@@ -74,14 +57,9 @@ with st.form("advanced_model_form"):
             help="Choose the salinity level based on a soil test, if available.",
         )
 
-    submitted = st.form_submit_button("Rank suitable crops", type="primary", use_container_width=True)
+    submitted = st.form_submit_button("Find suitable crops", type="primary", use_container_width=True)
 
 if submitted:
-    weather = None if not manual_weather else {
-        "avg_temp_max": avg_temp_max,
-        "avg_temp_min": avg_temp_min,
-        "total_rainfall": total_rainfall,
-    }
     soil = {
         "pH": soil_ph,
         "soc": soc,
@@ -93,7 +71,7 @@ if submitted:
     }
     try:
         st.session_state["advanced_results"] = combined_dss_adv(
-            latitude, longitude, hectares, soil, weather
+            latitude, longitude, hectares, soil
         )
         st.session_state["advanced_coordinates"] = (latitude, longitude)
         st.session_state["advanced_error"] = None
@@ -118,6 +96,12 @@ if results is not None:
         "estimated_revenue_rm": "Estimated revenue (RM)",
         "farm_yield_tonnes": "Farm yield (tonnes)",
     }).copy()
+    display_results["Scientific name"] = display_results["Scientific name"].replace(
+        {"None": pd.NA, "none": pd.NA, "nan": pd.NA, "": pd.NA}
+    )
+    display_results["Crop"] = display_results["Crop"].astype(str).str.replace(
+        "_", " ", regex=False
+    )
     display_results["Composite score (0–100)"] = results["composite_score"] * 100
     st.dataframe(
         display_results[[
@@ -137,7 +121,7 @@ if results is not None:
     )
 
 st.caption(
-    "Composite score = 50% normalized EcoCrop suitability score + "
-    "50% normalized estimated revenue. Both components are min-max scaled "
-    "across the evaluated crops before combining."
+ "Composite score = 50% normalized EcoCrop suitability score + "
+ "50% normalized estimated revenue. Revenue is calculated from 2026 wholesale price data and predicted yield, and may not reflect actual market conditions."
+ "Yield data is a prediction based on the model's training data and may not reflect actual farm conditions."
 )

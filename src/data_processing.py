@@ -102,7 +102,7 @@ def get_price_data() -> pd.DataFrame:
     price_df = pd.read_csv(RAW_DATA_DIR / "commodity_prices_final.csv")
 
     #reduce shopee prices by 30% (account for retail vs wholesale)
-    price_df.loc[price_df["price_source"] == "shopee", "price_myr_per_kg"] *= 0.7
+    price_df.loc[price_df["price_source"] == "shopee", "price_myr_per_kg"] *= 0.6
 
     #only return necessary columns
     price_df = price_df[["crop_species", "price_myr_per_kg", "price_source"]]
@@ -200,7 +200,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
     #manually join yam to "Colocasia esculenta" from eco crop, as it is referred to as keladi/yam in malaysia
     keladi_row = ecocrop_df[ecocrop_df["ScientificName"] == "Colocasia esculenta"]
     #special processing for keladi yam
-    joined = pd.concat([joined, keladi_row.assign(crop_species="yam", count = 67)], ignore_index=True)
+    joined = pd.concat([joined, keladi_row.assign(crop_species="yam", crop_type="cash_crop", count = 67)], ignore_index=True)
     joined = joined.loc[joined["EcoPortCode"] != 5387] #remove other yam
     joined = joined.loc[joined["EcoPortCode"] != 400] #remove other yam
 
@@ -264,13 +264,15 @@ def remove_rows(df):
         df = df[df['yield']<600]
 
 
-    # remove bees, mushrooms (too vague), and swamp willow weed from the yield dataset
-    df = df[df['crop_species']!="kelulut_bee"]
-    df = df[df['crop_species']!="mushroom"]
-    #df = df[df['crop_species']!="swamp_willow_weed"]
-    df = df[df['crop_species']!="henna"] #not reliable prediction
+    df = df[df['crop_species']!="kelulut_bee"] #bees are not a plant
+    df = df[df['crop_species']!="mushroom"] #unsure which species
+    df = df[df['crop_species']!="basil"] #unsure which species
+    
+    #low R2, test removing these crops from the dataset
+    #df = df[df['crop_species']!="nutmeg"]
+    #df = df[df['crop_species']!="great_moringa"]
+    #df = df[df['crop_species']!="henna"]
     #df = df[df['crop_species']!="areca_nut"]
-
     
     columns_to_check = [
 		"crop_species", "crop_type", "district","state",

@@ -50,13 +50,17 @@ def make_climate_api_call_MY(district) -> dict:
 
     
 def make_climate_api_call(lat, long):
-    """Fetch a one-year climate-model ensemble summary for the given location."""
+    """Fetch and summarize one year of daily climate-model data for a location."""
     url = "https://climate-api.open-meteo.com/v1/climate"
+    start_date = pd.Timestamp.now(
+        tz="Asia/Kuala_Lumpur"
+    ).normalize().tz_localize(None)
+    end_date = start_date + pd.DateOffset(years=1)
     params = {
         "latitude": lat,
         "longitude": long,
-        "start_date": "2027-01-01",
-        "end_date": "2028-01-01",
+        "start_date": start_date.strftime("%Y-%m-%d"),
+        "end_date": end_date.strftime("%Y-%m-%d"),
         "models": [
             "MPI_ESM1_2_XR"
         ],
@@ -80,7 +84,7 @@ def make_climate_api_call(lat, long):
             model_summaries.append({
                 "avg_temp_max": float(np.nanmean(daily["temperature_2m_max"])),
                 "avg_temp_min": float(np.nanmean(daily["temperature_2m_min"])),
-                "total_rainfall": float(np.nansum(daily["precipitation_sum"])),
+                "rain_mean": float(np.nansum(daily["precipitation_sum"])),
             })
         if not model_summaries:
             raise ValueError("The API response did not contain the requested daily values.")
@@ -102,7 +106,7 @@ def get_ranked_suitability_MY(district: str, features_soil: dict | None = None, 
         features_weather = {
             "mean_min_temp_c": district_weather.get("avg_temp_min"),
             "mean_max_temp_c": district_weather.get("avg_temp_max"),
-            "annual_rainfall_mm": district_weather.get("total_rainfall"),
+            "annual_rainfall_mm": district_weather.get("rain_mean"),
         }
 
     rank_results = rank_crops(
@@ -118,7 +122,7 @@ def predict_yield_MY(crops: pd.DataFrame, state: str, district: str, weather_fea
     # uses the catboost model
     """  
     Requires the following inputs:
-    weather/optional: avg_temp_max, avg_temp_min, total_rainfall
+    weather/optional: avg_temp_max, avg_temp_min, rain_mean
     """
 
     model = load_MY_yield_model()
@@ -140,7 +144,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
     """
     Uses the advanced model requiring full soil and weather data
     Does not need geography data
-    Weather data: avg_temp_max, avg_temp_min, total_rainfall
+    Weather data: avg_temp_max, avg_temp_min, rain_mean
     Soil data: pH, soc, cec, nitrogen, clay
     """
     eco_columns = ["crop_species", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX", "CAT"]
@@ -152,7 +156,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
 
     crop_data["avg_temp_max"] = weather_features["avg_temp_max"]
     crop_data["avg_temp_min"] = weather_features["avg_temp_min"]
-    crop_data["total_rainfall"] = weather_features["total_rainfall"]
+    crop_data["rain_mean"] = weather_features["rain_mean"]
     crop_data["pH"] = soil_features["pH"] * 10
     for feature in ("soc", "cec", "nitrogen", "clay"):
         crop_data[feature] = soil_features[feature]
@@ -166,7 +170,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
     features = [
         "crop_species", "state", "crop_type", "temperature_range", "avg_temp_max",
         "avg_temp_min", "diff_from_maxtmp", "diff_from_mintmp", "ph_diff", "pH",
-        "soc", "cec", "nitrogen", "clay", "total_rainfall",
+        "soc", "cec", "nitrogen", "clay", "rain_mean",
     ]
     crop_data["predicted_yield"] = np.maximum(load_advanced_yield_model().predict(crop_data[features]), 0)
     # Keep the EcoCrop-selected candidate set intact; revenue ranking happens later.
@@ -177,13 +181,25 @@ def get_yield_prices_ranked(yield_df: pd.DataFrame, hectares: int):
     price_df = load_price_data()
     if "commodity_english" in price_df.columns:
         price_df = price_df.rename(columns={"commodity_english": "crop_species"})
+    if "price_myr_per_kg" not in price_df.columns and "price" in price_df.columns:
+        price_df = price_df.rename(columns={"price": "price_myr_per_kg"})
+
     yield_df = yield_df.rename(columns={"predicted_yield": "yield"})
     yield_df["predicted_yield_t_ha"] = yield_df["yield"]
     yield_df["total_yield_tonnes"] = yield_df["yield"] * hectares
     yield_df["farm_yield_tonnes"] = yield_df["total_yield_tonnes"]
     yield_df = yield_df.merge(price_df, on="crop_species", how="left")
-    yield_df["price_per_hectare"] = yield_df["price"] * 1000 * yield_df["yield"]
-    yield_df["estimated_revenue_rm"] = yield_df["price"] * 1000 * yield_df["total_yield_tonnes"]
+    yield_df["price_myr_per_kg"] = pd.to_numeric(
+        yield_df["price_myr_per_kg"], errors="coerce"
+    )
+    # Keep the display alias used by existing Streamlit result tables.
+    yield_df["price"] = yield_df["price_myr_per_kg"]
+    yield_df["price_per_hectare"] = (
+        yield_df["price_myr_per_kg"] * 1000 * yield_df["yield"]
+    )
+    yield_df["estimated_revenue_rm"] = (
+        yield_df["price_myr_per_kg"] * 1000 * yield_df["total_yield_tonnes"]
+    )
 
     def min_max_normalize(values: pd.Series) -> pd.Series:
         values = pd.to_numeric(values, errors="coerce")
@@ -220,10 +236,10 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
         features_weather = {
             "avg_temp_max": weather.get("avg_temp_max"),
             "avg_temp_min": weather.get("avg_temp_min"),
-            "total_rainfall": weather.get("total_rainfall"),
+            "rain_mean": weather.get("rain_mean"),
             "mean_min_temp_c": weather.get("avg_temp_min"),
             "mean_max_temp_c": weather.get("avg_temp_max"),
-            "annual_rainfall_mm": weather.get("total_rainfall"),
+            "annual_rainfall_mm": weather.get("rain_mean"),
         }
     ranked_crops = get_ranked_suitability_MY(
         district, features_soil, features_weather
@@ -241,12 +257,18 @@ def combined_dss_adv(
 ):
     """Rank suitable crops, then order the best ten by predicted farm revenue."""
     if weather_features is None:
-        weather_features = make_climate_api_call(latitude, longitude)
+        # The advanced model uses fixed baseline climate inputs; the app does
+        # not forecast weather or make an external climate API request.
+        weather_features = {
+            "avg_temp_max": 31.0,
+            "avg_temp_min": 23.0,
+            "rain_mean": 2400.0,
+        }
 
     suitability_inputs = {
         "mean_max_temp_c": weather_features["avg_temp_max"],
         "mean_min_temp_c": weather_features["avg_temp_min"],
-        "annual_rainfall_mm": weather_features["total_rainfall"],
+        "annual_rainfall_mm": weather_features["rain_mean"],
         "soil_ph": soil_features["pH"],
         "fertility": soil_features["fertility"],
         "salinity": soil_features["salinity"],

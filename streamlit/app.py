@@ -97,7 +97,11 @@ if submitted:
                 "fertility": fertility,
             }
             st.session_state["my_results"] = combined_dss_MY(
-                state, district, hectares, features_soil=soil_features
+                state,
+                district,
+                hectares,
+                features_soil=soil_features,
+                features_weather={},
             )
             st.session_state["my_error"] = None
         except Exception as exc:
@@ -133,9 +137,13 @@ if results is not None and not results.empty:
             .drop_duplicates("crop_species")
             .set_index("crop_species")["ScientificName"]
         )
-        display["Scientific name"] = display["Crop"].map(scientific_names).fillna(
+        display["Scientific name"] = results["crop_species"].map(scientific_names).fillna(
             display["Scientific name"]
         )
+        display["Scientific name"] = display["Scientific name"].replace(
+            {"None": pd.NA, "none": pd.NA, "nan": pd.NA, "": pd.NA}
+        )
+    display["Crop"] = display["Crop"].astype(str).str.replace("_", " ", regex=False)
     columns = [
         column for column in [
             "Crop", "Scientific name", "Eco score", "Composite score (0–100)", "Predicted yield (t/ha)",
@@ -159,6 +167,5 @@ elif results is None:
 
 st.caption(
     "Composite score = 50% normalized EcoCrop suitability score + "
-    "50% normalized estimated revenue. Both components are min-max scaled "
-    "across the evaluated crops before combining."
+    "50% normalized estimated revenue. Revenue is calculated from wholesale price data and predicted yield, and may not reflect actual market conditions."
 )
