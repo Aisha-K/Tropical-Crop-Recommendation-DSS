@@ -132,8 +132,6 @@ def train_crop_yield_model(X_train, X_test, y_train, y_test, model):
     "predicted": predictions
     })
 
-
-
     # Print results
     #print_crop_specific_results(results, y_train, X_train)
     # Evaluate model
@@ -405,10 +403,10 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     # )
 
     catboost_model_ensemble = CloneableCatBoostRegressor(
-        iterations=400, 
-        learning_rate=0.05, 
+        iterations=500, 
+        learning_rate=0.1, 
         depth=8, 
-        #l2_leaf_reg=5, 
+        l2_leaf_reg=3, 
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
@@ -416,10 +414,10 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     )
 
     catboost_model = CloneableCatBoostRegressor(
-        iterations=500, #500, 1000
-        learning_rate=0.05, # 0.03, 1
-        depth=8, # 4, 6, 8
-        #l2_leaf_reg=5, #3,5,10
+        iterations=500, 
+        learning_rate=0.1, 
+        depth=8, 
+        l2_leaf_reg=3, 
         loss_function="RMSE",
         verbose=0,
         random_seed=42,
@@ -449,9 +447,10 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         regressor=Pipeline([
             ('preprocessor', preprocessor),
             ('model', ExtraTreesRegressor(
-                n_estimators=200,
-                max_features=0.5,
-                min_samples_leaf=2,
+                n_estimators=100,
+                max_features=0.4, 
+                min_samples_leaf=4,
+                min_samples_split = 6,
                 random_state=42,
                 n_jobs=-1
             ))
@@ -942,23 +941,14 @@ def main() -> None:
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features, 
                 results_df, feature_importance, temporal_results, temporal_feature_importances)
 
-    #save final models (ensemble for geo model)
-    catboost_model = CatBoostRegressor(
-        iterations=500, 
-        learning_rate=0.05, 
-        depth=8, # 4, 6, 8
-        #l2_leaf_reg=5, 
-        loss_function="RMSE",
-        verbose=0,
-        random_seed=42,
-        cat_features=categorical_features
-    )
+
 
     X = X.drop(columns=["year"])
-    model = catboost_model
+    #save final models (ensemble for geo model)
+    model = create_models([], numerical_features, categorical_features)["Extra Trees Regressor"]
     model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY.pkl")
-    print("Model saved: CatBoost_final_MY.pkl")
+    joblib.dump(model, MODEL_DATA_DIR / f"final_MY.pkl")
+    print("Model saved: Final_MY.pkl")
     
     #----------------------------------- second model: advanced, general model
     print("Second model: Adv general model") 
@@ -992,20 +982,12 @@ def main() -> None:
 
 
     # model for soil + weather vars only
-    model = CatBoostRegressor(
-        iterations=500, 
-        learning_rate=0.05, 
-        depth=8, 
-        #l2_leaf_reg=5,
-        loss_function="RMSE",
-        verbose=0,
-        random_seed=42,
-        cat_features=categorical_features
-    )
+    model = create_models([], numerical_features, categorical_features)["Extra Trees Regressor"]
 
     X = X.drop(columns=["year"])
     model = model.fit(X, y)
-    joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_adv.pkl")
+    joblib.dump(model, MODEL_DATA_DIR / f"final_adv.pkl")
+    print("Model saved: Final_adv.pkl")
 
     #----------------------------------- third model, advanced MY model
     # print("Third model: Advanced Malaysian model")
@@ -1050,7 +1032,7 @@ def main() -> None:
 
     # X = X.drop(columns=["year"])
     # model = model.fit(X, y)
-    # joblib.dump(model, MODEL_DATA_DIR / f"CatBoost_final_MY_adv.pkl")
+    # joblib.dump(model, MODEL_DATA_DIR / f"final_MY_adv.pkl")
 
 
     #----------------------------------- output results
