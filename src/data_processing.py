@@ -356,14 +356,17 @@ def main() -> None:
     print( len(dataframes))
 
     ##----- District yield data 
-    # Aggregate measurements to one row per shared crop and district key.
+    # Aggregate measurements to one row per shared crop, year, and district key.
     merge_keys = ["date", "state", "district", "crop_species", "crop_type"]
+    print(len(dataframes[1][1]), len(dataframes[2][1]))
     area_by_key = dataframes[1][1].groupby(
         merge_keys, as_index=False, sort=False, dropna=False
     )["planted_area"].sum()
+
     production_by_key = dataframes[2][1].groupby(
         merge_keys, as_index=False, sort=False, dropna=False
     )["production"].sum()
+    print(len(dataframes[1][1]), len(dataframes[2][1]))
 
     #join yield datasets
     new_yield_df = area_by_key.merge(production_by_key,
@@ -371,6 +374,9 @@ def main() -> None:
                                        how = 'inner',
                                        validate="one_to_one" )
 
+    print(f"Rows after merging area and production datasets: {len(new_yield_df):,}"
+          )
+    
     new_yield_df['yield'] = new_yield_df['production'] / new_yield_df['planted_area']
     summarize_dataset("Merged dataset", new_yield_df)
 
@@ -412,7 +418,8 @@ def main() -> None:
 
     # join climate data to yield dataset
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
-    
+
+    print(f"Rows after adding year column to yield dataset: {len(new_yield_df):,}")
     yield_with_climate_df = new_yield_df.merge(
         dataframes[3][1],
         on=["district", "year"],
@@ -420,6 +427,7 @@ def main() -> None:
         sort=False,
         validate="many_to_one",
     )
+    print(f"Rows after merging yield and climate datasets: {len(yield_with_climate_df):,}")
 
     #join ecocrop suitability data
     yield_with_climate_df =  yield_with_climate_df.merge(
@@ -429,8 +437,10 @@ def main() -> None:
         sort  = False,
         validate = 'many_to_one'
     )
+    print(f"Rows after merging yield and ecocrop datasets: {len(yield_with_climate_df):,}")
 
     #join with soil data
+    print(f"Rows before merging yield and soil datasets: {len(yield_with_climate_df):,}")
     yield_with_climate_df = yield_with_climate_df.merge(
         dataframes[4][1],
         on = "district",
@@ -438,7 +448,8 @@ def main() -> None:
         sort = False,
         validate = "many_to_one"
     )
-
+    print(f"Rows after merging yield and soil datasets: {len(yield_with_climate_df):,}")
+    
     #remove certain rows
     yield_with_climate_df = remove_rows(yield_with_climate_df)
     summarize_dataset("Yield with climate and soil data", yield_with_climate_df)

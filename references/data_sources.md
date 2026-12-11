@@ -25,12 +25,12 @@ s
 Duplicates were removed first, then missing values, then certain rows excluded
 
 
-| Value | Area DF | Production DF | Ecocrop | Harga DF | Dataset 5 |
-|---|---|---|---|---|---|
+| Value | Area DF | Production DF | Ecocrop | Harga DF | 
+|---|---|---|---|---|
 |Number of records used| ~30k | ~30k | 63 | 18 | |
 |Duplicate records| 0 | 0 | 0 | | |
-|Zero/missing values excluded| 58284 | 59,645 | | |
-|Known limitations or caveats| Data aggregated to year and district | same as area | Many tropical crops missing | Limited num of crops | |
+|Zero/missing values excluded| 58284 (area) | 59,645 (prod)| | |
+|Known limitations or caveats| Data aggregated to year and district | same as area | Limited tropical crops | Limited num of crops | |
 
 
 ## Processed Dataset Inventory (Main datasets)
@@ -40,10 +40,16 @@ Running the data_processing.py creates the processed datasets. Three key ones ar
 
 | Dataset / file | Input dataset(s) | Role in the DSS | Coverage (years) | Rows | Columns |
 |---|---|---|---|---|---|
-| yield_with_climate_cleaned | Area, production, soil, weather | Yield Prediction | 2017-2024 | 30182 | [fill in] |
-| ecocrop_matched_cleaned | EcoCrop_DB | Ecological Rules | N/A | [fill in] | [fill in] |
+| yield_with_climate_cleaned | Area, production, soil, weather | Yield Prediction | 2017-2024 | 30182 |  |
+| ecocrop_matched_cleaned | EcoCrop_DB | Ecological Rules | N/A | 129 |  |
 | commodity_prices_2026_annual_average | DATA HARGA KOMODITI PILIHAN  | Revenue estimation | 2026 | 18 | 5 |
 
+
+### Key Processing steps:
+- Merging (inner join) area and production files on district and year to calculate yield. Reduces number of rows reduces rows to  43,421
+- Merging with ecocrop dataset (inner join) reduces rows to 30,280
+- Merging with soil/climate data does not reduce rows
+- Price data is kept seperate
 
 
 ## Key Variable Information (Final files)
