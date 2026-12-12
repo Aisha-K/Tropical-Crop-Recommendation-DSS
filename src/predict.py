@@ -383,13 +383,8 @@ def combined_dss_adv(
 ):
     """Rank suitable crops using EcoCrop suitability and relative yield."""
     if weather_features is None:
-        # The advanced model uses fixed baseline climate inputs; the app does
-        # not forecast weather or make an external climate API request.
-        weather_features = {
-            "avg_temp_max": 31.0,
-            "avg_temp_min": 23.0,
-            "rain_mean": 2400.0,
-        }
+        #make API call to get weather data for the given latitude and longitude
+        weather_features = make_climate_api_call(latitude, longitude)
 
     suitability_inputs = {
         "mean_max_temp_c": weather_features["avg_temp_max"],
