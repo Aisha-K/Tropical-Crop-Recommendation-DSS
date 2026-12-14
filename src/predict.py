@@ -244,9 +244,11 @@ def rank_by_suitability_and_yield(yield_df: pd.DataFrame) -> pd.DataFrame:
     ranked["relative_yield_deviation_pct"] = calculate_relative_yield_deviation(
         ranked["predicted_yield_t_ha"], ranked["national_mean_yield_t_ha"]
     )
-    ranked["yield_score"] = ranked["relative_yield_deviation_pct"].map(
-        score_relative_yield_deviation
-    )
+    ranked["yield_score"] = (
+        ranked["relative_yield_deviation_pct"]
+        .rank(pct=True) * 100
+    ).fillna(50.0)
+
     ranked["composite_score"] = (
         pd.to_numeric(ranked["overall_score"], errors="coerce")
         .fillna(0.0)

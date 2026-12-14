@@ -8,7 +8,7 @@ data/raw/*
 !data/raw/commodity_prices_final.csv
 !data/raw/unique_state_districts.csv
 
-
+/outputs/
 /.venv
 models
 !models/.gitkeep
