@@ -657,7 +657,7 @@ def perform_5_fold_eval(models_list, X, y, kf):
     return results_df, feature_importance_results
 
 
-def print_temporal_species_results(oof_predictions, model_name):
+def print_temporal_species_results(oof_predictions, model_name, verbose=True):
     """Print per-species metrics from combined temporal out-of-fold predictions."""
     species_rows = []
     for crop_species, crop_predictions in oof_predictions.groupby(
@@ -704,8 +704,11 @@ def print_temporal_species_results(oof_predictions, model_name):
     species_results = pd.DataFrame(species_rows).sort_values(
         "MAE_improvement_pct", ascending=False, na_position="last"
     )
-    print(f"Per-species temporal out-of-fold results for {model_name}:")
-    print(species_results.to_string(index=False, float_format=lambda value: f"{value:.4f}"))
+    if verbose:
+        print(f"Per-species temporal out-of-fold results for {model_name}:")
+        print(species_results.to_string(index=False, float_format=lambda value: f"{value:.4f}"))
+
+    return species_results
 
 
 def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evaluation_set=""):

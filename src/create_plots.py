@@ -34,7 +34,7 @@ if str(SRC_DIR) not in sys.path:
 
 from ecocrop_rules import rank_crops
 from predict import GEO_MODEL_PATH
-
+from train import predict_crop_mean_baseline, print_temporal_species_results
 
 PLOT_COLOR = "#1976D2"
 DISTRICT_LIMIT = 20
@@ -112,7 +112,12 @@ def calculate_district_suitability(
 
 
 def temporal_out_of_fold_predictions(yield_data: pd.DataFrame) -> pd.DataFrame:
-    """Predict validation years using cloned Malaysian models trained earlier."""
+    """Predict validation years using cloned Malaysian models trained earlier.
+
+    Each validation row also receives an out-of-fold crop-mean baseline
+    prediction (``baseline_pred``) computed from that fold's training years
+    only, mirroring ``train.perform_4fold_temporal_eval``.
+    """
     data = yield_data.dropna(
         subset=MODEL_FEATURES + ["year", "yield"]
     ).copy()
@@ -132,8 +137,13 @@ def temporal_out_of_fold_predictions(yield_data: pd.DataFrame) -> pd.DataFrame:
         model = clone(fitted_model)
         model.fit(train[MODEL_FEATURES], train["yield"])
         predicted = np.maximum(model.predict(validation[MODEL_FEATURES]), 0)
+        baseline = predict_crop_mean_baseline(
+            train[MODEL_FEATURES], train["yield"], validation[MODEL_FEATURES]
+        )
         fold = validation[["crop_species", "year", "yield"]].copy()
         fold["predicted_yield"] = predicted
+        fold["baseline_pred"] = baseline
+        fold["validation_year"] = validation_year
         fold_predictions.append(fold)
         print(
             f"Predicted {len(fold):,} rows for {validation_year} "
@@ -222,8 +232,8 @@ def plot_actual_vs_predicted(oof: pd.DataFrame) -> None:
     ax.plot([0, max_value], [0, max_value], linestyle="--", color="#C62828",
             linewidth=1.6, label="Perfect prediction")
     ax.set_xlim(left=0)
-    ax.set_xlim(right=100)
-    ax.set_ylim(top=100)
+    ax.set_xlim(right=80)
+    ax.set_ylim(top=80)
     ax.set_ylim(bottom=0)
     ax.set_title("Actual versus predicted crop yield")
     ax.set_xlabel("Actual yield (tonnes per hectare)")
@@ -276,7 +286,7 @@ def plot_ecocrop_vs_yield_score(
         "EcoCrop suitability and relative yield scores by crop\n"
         "(each point represents one crop; labels omitted for readability)"
     )
-    ax.set_xlabel("Mean EcoCrop suitability score across districts (0–100)")
+    ax.set_xlabel("Mean EcoCrop suitability score (0–100)")
     ax.set_ylabel("Relative yield score (0–100)")
     ax.grid(alpha=0.2)
     fig.tight_layout()
@@ -326,6 +336,50 @@ def plot_residuals(oof: pd.DataFrame) -> None:
     save_figure(fig, "06_residuals_vs_predicted_yield.png")
 
 
+def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: str) -> None:
+    """Compare per-species out-of-fold R² against the crop-mean baseline R²."""
+    required = {"crop_species", "yield", "predicted_yield", "baseline_pred", "validation_year"}
+    missing = required - set(oof_predictions.columns)
+    if missing:
+        raise ValueError(f"Out-of-fold predictions are missing columns: {sorted(missing)}")
+    # Work on a copy so the shared out-of-fold frame is not mutated.
+    species_input = oof_predictions.assign(
+        actual=oof_predictions["yield"],
+        y_pred=oof_predictions["predicted_yield"],
+    )
+
+    species_results = print_temporal_species_results(species_input, model_name, False)
+    top_species = species_results.nlargest(10, "R2").copy()
+    y = np.arange(len(top_species))
+    height = 0.35
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.barh(
+        y - height / 2,
+        top_species["R2"],
+        height,
+        label=model_name,
+        color=PLOT_COLOR
+    )
+    ax.barh(
+        y + height / 2,
+        top_species["Baseline_R2"],
+        height,
+        label="Mean Baseline",
+        color="grey"
+    )
+    ax.set_yticks(y)
+    ax.set_yticklabels([
+        crop.replace("_", " ") for crop in top_species["crop_species"]
+    ])
+    ax.set_xlabel("R² Score")
+    ax.set_title(f"Top 10 Species by R² Score for {model_name}")
+    ax.axvline(0, color="black", linewidth=0.8)
+    ax.legend()
+    ax.invert_yaxis()
+    fig.tight_layout()
+    save_figure(fig, f"07_top_species_r2_{model_name.replace(' ', '_')}.png")
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     yield_data, ecocrop_data = load_analysis_data()
@@ -340,7 +394,8 @@ def main() -> None:
     plot_ecocrop_vs_yield_score(suitability, oof_predictions, yield_data)
     plot_suitability_heatmap(suitability, districts)
     plot_residuals(oof_predictions)
-    print(f"Created six plots in {OUTPUT_DIR}")
+    plot_top_species_r2_vs_baseline(oof_predictions, "Extra Trees Regressor")
+    print(f"Created seven plots in {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":
