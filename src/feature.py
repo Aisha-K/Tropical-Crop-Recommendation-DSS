@@ -41,7 +41,7 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 		)
 
 	frame["ph_optimal"] = ( frame['PHOPMX'] + frame['PHOPMN']) /2
-	frame["ph_diff"] = abs(frame['pH'] - frame['ph_optimal'])
+	frame["ph_diff"] = abs((frame['pH']/10) - frame['ph_optimal']) #need to rescale pH
 	frame['diff_from_maxtmp'] = frame['TOPMX'] - frame['avg_temp_max']
 	frame['diff_from_mintmp'] = frame['avg_temp_min'] - frame['TOPMN']
 

@@ -14,10 +14,19 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import warnings
+
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import rasterio
+import seaborn as sns
+from matplotlib.collections import LineCollection, PatchCollection
+from matplotlib.patches import Polygon as PolygonPatch
+from rasterio.features import geometry_mask
+from rasterio.transform import from_origin
+from rasterio.warp import Resampling, reproject
 from sklearn.base import clone
 
 
@@ -34,6 +43,7 @@ if str(SRC_DIR) not in sys.path:
 
 from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
+from fetch_soil_data import DISTRICT_MAP_FILE, SOIL_DATA_FILES, load_districts
 from predict import ADV_MODEL_PATH, GEO_MODEL_PATH
 from train import predict_crop_mean_baseline, print_temporal_species_results
 
@@ -46,6 +56,29 @@ TEMPORAL_FOLDS = (
     (range(2017, 2024), 2024),
 )
 MODEL_FEATURES = ["crop_species", "crop_type", "district", "state"]
+
+WEATHER_DATA_PATH = PROCESSED_DIR / "weather_df_api_2016_2024_cleaned.csv"
+SOIL_CSV_PATH = RAW_DIR / "soil_data.csv"
+# SoilGrids stores integers; divide by these to get conventional units.
+# The raw TIFFs and soil_data.csv (district means of the TIFFs) share the scale.
+SOIL_FEATURES = {
+    "pH": {"divisor": 10, "label": "Soil pH (H₂O)", "cmap": "RdYlBu"},
+    "soc": {"divisor": 10, "label": "Soil organic carbon (g/kg)", "cmap": "YlGn"},
+    "cec": {"divisor": 10, "label": "Cation exchange capacity (cmol(c)/kg)", "cmap": "PuBu"},
+    "nitrogen": {"divisor": 100, "label": "Total nitrogen (g/kg)", "cmap": "BuGn"},
+    "clay": {"divisor": 10, "label": "Clay content (%)", "cmap": "YlOrBr"},
+}
+SOIL_MAP_RESOLUTION = 0.025  # degrees (~2.8 km), finer than the 5 km rasters
+CLIMATE_VARIABLES = {
+    "avg_temp_max": "Mean daily max temperature (°C)",
+    "avg_temp_min": "Mean daily min temperature (°C)",
+    "rainfall_mean": "Mean daily rainfall (mm)",
+    "et0_fao_evapotranspiration": "Mean daily ET₀ (mm)",
+    "shortwave_radiation_sum": "Mean daily shortwave radiation (MJ/m²)",
+    "rain_days": "Rain days per year",
+    "heavy_rain_days": "Heavy rain days per year",
+    "xtrm_rain_days": "Extreme rain days per year",
+}
 
 
 def load_analysis_data() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -193,7 +226,7 @@ def save_figure(fig: plt.Figure, filename: str) -> None:
 
 
 def plot_yield_distributions(yield_data: pd.DataFrame) -> None:
-    """Box-plot the five crops with smallest and largest observed yield ranges."""
+    """Boxen-plot the five crops with smallest and largest observed yield ranges."""
     values = yield_data[["crop_species", "yield"]].copy()
     values["yield"] = pd.to_numeric(values["yield"], errors="coerce")
     values = values.dropna()
@@ -205,16 +238,15 @@ def plot_yield_distributions(yield_data: pd.DataFrame) -> None:
     smallest = ranges.nsmallest(5, "range").index.tolist()
     largest = ranges.nlargest(5, "range").index.tolist()
     selected = list(dict.fromkeys(smallest + largest))
-    boxes = [values.loc[values["crop_species"] == crop, "yield"].to_numpy() for crop in selected]
+    plot_values = values[values["crop_species"].isin(selected)].assign(
+        crop_label=lambda frame: frame["crop_species"].str.replace("_", " ")
+    )
     labels = [crop.replace("_", " ") for crop in selected]
 
     fig, ax = plt.subplots(figsize=(13, 6))
-    ax.boxplot(boxes, tick_labels=labels, patch_artist=True,
-               boxprops={"facecolor": "#BBDEFB", "edgecolor": PLOT_COLOR},
-               medianprops={"color": "#C62828", "linewidth": 1.6},
-               whiskerprops={"color": PLOT_COLOR},
-               capprops={"color": PLOT_COLOR},
-               flierprops={"marker": ".", "markersize": 2, "alpha": 0.35})
+    sns.boxenplot(data=plot_values, x="crop_label", y="yield", order=labels,
+                  color=PLOT_COLOR, line_kws={"color": "#C62828", "linewidth": 1.6},
+                  flier_kws={"s": 4, "alpha": 0.35}, ax=ax)
     ax.set_title("Observed yield distributions for crops with the smallest and largest ranges")
     ax.set_xlabel("Crop species")
     ax.set_ylabel("Yield (tonnes per hectare)")
@@ -412,6 +444,199 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
     save_figure(fig, f"07_top_species_r2_{model_name.replace(' ', '_')}.png")
 
 
+def _geometry_polygons(geometry: dict) -> list[list]:
+    """Return a GeoJSON Polygon/MultiPolygon as a list of polygons (lists of rings)."""
+    if geometry["type"] == "Polygon":
+        return [geometry["coordinates"]]
+    if geometry["type"] == "MultiPolygon":
+        return list(geometry["coordinates"])
+    return []
+
+
+def _district_bounds(districts: list[dict]) -> tuple[float, float, float, float]:
+    """Longitude/latitude bounds (west, south, east, north) of all districts."""
+    points = np.vstack([
+        np.asarray(ring)[:, :2]
+        for district in districts
+        for polygon in _geometry_polygons(district["geometry"])
+        for ring in polygon
+    ])
+    west, south = points.min(axis=0)
+    east, north = points.max(axis=0)
+    return float(west), float(south), float(east), float(north)
+
+
+def _draw_district_borders(ax: plt.Axes, districts: list[dict]) -> None:
+    """Draw unlabelled district boundary lines (outer rings and holes)."""
+    rings = [
+        np.asarray(ring)[:, :2]
+        for district in districts
+        for polygon in _geometry_polygons(district["geometry"])
+        for ring in polygon
+    ]
+    ax.add_collection(LineCollection(rings, colors="#333333", linewidths=0.3))
+
+
+def _format_map_axes(ax: plt.Axes, bounds: tuple[float, float, float, float]) -> None:
+    west, south, east, north = bounds
+    pad = 0.2
+    ax.set_xlim(west - pad, east + pad)
+    ax.set_ylim(south - pad, north + pad)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Longitude (°E)")
+    ax.set_ylabel("Latitude (°N)")
+    ax.set_facecolor("#EAF2F8")
+
+
+def _robust_limits(values: np.ndarray) -> tuple[float, float]:
+    """2nd–98th percentile colour limits so a few extreme pixels don't wash out the map."""
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
+        return 0.0, 1.0
+    low, high = np.percentile(finite, [2, 98])
+    return float(low), float(high if high > low else low + 1e-9)
+
+
+def plot_soil_raster_heatmaps(
+    raster_files: dict[str, Path] = SOIL_DATA_FILES,
+    district_map: Path = DISTRICT_MAP_FILE,
+) -> None:
+    """Map each SoilGrids soil raster over Malaysia with district borders.
+
+    The global Homolosine rasters are reprojected onto a longitude/latitude
+    grid covering the district map, and pixels outside Malaysia's districts
+    are masked. One figure is saved per soil feature.
+    """
+    districts = load_districts(district_map)
+    bounds = _district_bounds(districts)
+    west, south, east, north = bounds
+    width = int(np.ceil((east - west) / SOIL_MAP_RESOLUTION))
+    height = int(np.ceil((north - south) / SOIL_MAP_RESOLUTION))
+    transform = from_origin(west, north, SOIL_MAP_RESOLUTION, SOIL_MAP_RESOLUTION)
+    outside_malaysia = geometry_mask(
+        [district["geometry"] for district in districts],
+        out_shape=(height, width), transform=transform, invert=False,
+    )
+    extent = (west, west + width * SOIL_MAP_RESOLUTION,
+              north - height * SOIL_MAP_RESOLUTION, north)
+
+    for feature, settings in SOIL_FEATURES.items():
+        path = raster_files.get(feature)
+        if path is None or not Path(path).is_file():
+            print(f"Skipping {feature} raster map; file not found: {path}")
+            continue
+        grid = np.full((height, width), np.nan, dtype="float32")
+        with rasterio.open(path) as source:
+            reproject(
+                source=rasterio.band(source, 1),
+                destination=grid,
+                src_nodata=source.nodata,
+                dst_transform=transform,
+                dst_crs="EPSG:4326",
+                dst_nodata=np.nan,
+                resampling=Resampling.bilinear,
+            )
+        grid = grid / settings["divisor"]
+        grid[outside_malaysia] = np.nan
+        vmin, vmax = _robust_limits(grid)
+
+        fig, ax = plt.subplots(figsize=(14, 6))
+        image = ax.imshow(grid, extent=extent, origin="upper", cmap=settings["cmap"],
+                          vmin=vmin, vmax=vmax, interpolation="nearest")
+        _draw_district_borders(ax, districts)
+        _format_map_axes(ax, bounds)
+        ax.set_title(f"{settings['label']} at 5–15 cm (SoilGrids raster)")
+        fig.colorbar(image, ax=ax, label=settings["label"], shrink=0.8)
+        fig.tight_layout()
+        save_figure(fig, f"08_soil_raster_{feature}.png")
+
+
+def plot_soil_district_heatmaps(
+    soil_csv: Path = SOIL_CSV_PATH,
+    district_map: Path = DISTRICT_MAP_FILE,
+) -> None:
+    """Colour each district by its mean soil value from ``soil_data.csv``.
+
+    Districts without a value are drawn grey. One figure is saved per soil
+    feature.
+    """
+    soil = pd.read_csv(soil_csv).drop_duplicates("district").set_index("district")
+    districts = load_districts(district_map)
+    bounds = _district_bounds(districts)
+    unmatched = sorted(set(d["district"] for d in districts) - set(soil.index))
+    if unmatched:
+        print(f"{len(unmatched)} map districts have no row in {soil_csv.name}; drawn grey")
+
+    for feature, settings in SOIL_FEATURES.items():
+        if feature not in soil.columns:
+            print(f"Skipping {feature} district map; column not in {soil_csv.name}")
+            continue
+        values = pd.to_numeric(soil[feature], errors="coerce") / settings["divisor"]
+        patches, patch_values = [], []
+        for district in districts:
+            value = values.get(district["district"], np.nan)
+            for polygon in _geometry_polygons(district["geometry"]):
+                patches.append(PolygonPatch(np.asarray(polygon[0])[:, :2], closed=True))
+                patch_values.append(value)
+        patch_values = np.asarray(patch_values, dtype=float)
+        vmin, vmax = _robust_limits(patch_values)
+
+        fig, ax = plt.subplots(figsize=(14, 6))
+        collection = PatchCollection(patches, cmap=settings["cmap"], linewidths=0)
+        collection.set_array(np.ma.masked_invalid(patch_values))
+        collection.set_clim(vmin, vmax)
+        collection.cmap.set_bad("#BDBDBD")
+        ax.add_collection(collection)
+        _draw_district_borders(ax, districts)
+        _format_map_axes(ax, bounds)
+        ax.set_title(f"{settings['label']} — district means (soil_data.csv)")
+        fig.colorbar(collection, ax=ax, label=settings["label"], shrink=0.8)
+        fig.tight_layout()
+        save_figure(fig, f"09_soil_district_{feature}.png")
+
+
+def plot_climate_beeswarm(
+    weather_path: Path = WEATHER_DATA_PATH,
+    variables: dict[str, str] | list[str] = CLIMATE_VARIABLES,
+) -> None:
+    """Beeswarm of district-year climate values, one panel per variable, one swarm per year.
+
+    ``variables`` may be a list of column names or a mapping of column name to
+    axis label.
+    """
+    if not isinstance(variables, dict):
+        variables = {name: CLIMATE_VARIABLES.get(name, name) for name in variables}
+    weather = pd.read_csv(weather_path)
+    missing = set(variables) - set(weather.columns)
+    if missing:
+        raise ValueError(f"{weather_path.name} is missing columns: {sorted(missing)}")
+    weather["year"] = pd.to_numeric(weather["year"], errors="coerce").astype("Int64")
+
+    n_columns = 2
+    n_rows = int(np.ceil(len(variables) / n_columns))
+    fig, axes = plt.subplots(n_rows, n_columns, figsize=(22, 4.5 * n_rows), squeeze=False)
+    for ax, (column, label) in zip(axes.flat, variables.items()):
+        data = weather[["year", column]].dropna()
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=".*points cannot be placed.*")
+            sns.swarmplot(data=data, x="year", y=column, size=1.4, color=PLOT_COLOR, ax=ax)
+        ax.set_title(label)
+        ax.set_xlabel("Year")
+        ax.set_ylabel(label)
+        ax.grid(axis="y", alpha=0.25)
+    for ax in axes.flat[len(variables):]:
+        ax.set_visible(False)
+    fig.suptitle("District climate by year (each point is one district)", fontsize=14)
+    with warnings.catch_warnings():
+        # Swarms are laid out each time the figure is drawn. Where many
+        # districts share a value (e.g. 0 extreme rain days) not every point
+        # fits the swarm width; seaborn overlaps the extras at the swarm's
+        # edge and warns.
+        warnings.filterwarnings("ignore", message=".*points cannot be placed.*")
+        fig.tight_layout()
+        save_figure(fig, "10_climate_beeswarm.png")
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     yield_data, ecocrop_data = load_analysis_data()
@@ -427,12 +652,15 @@ def main() -> None:
     plot_suitability_heatmap(suitability, districts)
     plot_residuals(oof_predictions)
     plot_top_species_r2_vs_baseline(oof_predictions, "Extra Trees Regressor")
+    plot_soil_raster_heatmaps()
+    plot_soil_district_heatmaps()
+    plot_climate_beeswarm()
 
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
     # )
 
-    print(f"Created eight plots in {OUTPUT_DIR}")
+    print(f"Created plots in {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":
