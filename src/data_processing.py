@@ -87,6 +87,34 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
         "xtrm_rain_days": "sum",
     })
 
+    climate_df["date"] = pd.to_datetime(climate_df["date"])
+    climate_df["month"] = climate_df["date"].dt.month
+
+    # Sum rainfall for each district, year and month
+    monthly_rainfall_sum = climate_df.groupby(
+        ["district", "year", "month"],
+        as_index=False
+    )["rain_sum"].sum()
+
+    # Pivot: one column per month, one row per district-year
+    monthly_rainfall_sum = monthly_rainfall_sum.pivot_table(
+        index=["district", "year"],
+        columns="month",
+        values="rain_sum",
+        aggfunc="sum"
+    ).reset_index()
+
+    # Rename month columns
+    monthly_rainfall_sum.columns.name = None
+
+    # Join with annual_averages
+    annual_averages = annual_averages.merge(
+        monthly_rainfall_sum,
+        on=["district", "year"],
+        how="left",
+        validate="one_to_one",
+        suffixes=("", "_monthly")
+    )
     # Rename columns for clarity
     annual_averages.rename(columns={
         "temperature_2m_max": "avg_temp_max",
@@ -449,7 +477,17 @@ def main() -> None:
         validate = "many_to_one"
     )
     print(f"Rows after merging yield and soil datasets: {len(yield_with_climate_df):,}")
-    
+
+    #add latitude and longitude columns based on district
+    district_lookup_df = pd.read_csv(CLEANED_DATA_DIR / "district_lat_long_cleaned.csv")
+    yield_with_climate_df = yield_with_climate_df.merge(
+        district_lookup_df[["district", "latitude", "longitude"]],
+        on = "district",
+        how = 'left',
+        sort = False,
+        validate = "many_to_one"
+    )
+
     #remove certain rows
     yield_with_climate_df = remove_rows(yield_with_climate_df)
     summarize_dataset("Yield with climate and soil data", yield_with_climate_df)
