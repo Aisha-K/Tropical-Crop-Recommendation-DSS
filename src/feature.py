@@ -4,6 +4,7 @@
 from pathlib import Path
 from typing import Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from fetch_climate_data import print_weather_data_counts
@@ -48,6 +49,76 @@ def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -
 	target = pd.to_numeric(target, errors="coerce")
 	
 	return frame, target
+
+
+PAST_YIELD_FEATURES = ["3_year_avg_yield", "relative_3_year_avg_yield", "past_year_yield"]
+
+
+def add_past_yield_history(df: pd.DataFrame, window: int = 3, verbose: bool = True) -> pd.DataFrame:
+    """Add past-yield columns for each district-crop-year row.
+
+    Only years before the row's own year are used, so no column contains the
+    yield it sits next to.
+
+    * ``3_year_avg_yield``: mean yield of the crop in the same district over
+      the previous ``window`` years (years t-3..t-1 that have data; NaN if none).
+    * ``relative_3_year_avg_yield``: ``3_year_avg_yield`` divided by the crop's
+      national yield over the same years, where the national yield is total
+      production / total planted area across all districts (as in
+      ``predict.load_national_mean_yields``). 1.0 = national average,
+      above 1 = the district usually out-yields the country for this crop.
+    * ``past_year_yield``: the crop's yield in the same district in year t-1
+      (NaN if the crop was not recorded there that year).
+    """
+    required = {"district", "crop_species", "year", "yield", "production", "planted_area"}
+    missing = required - set(df.columns)
+    if missing:
+        raise KeyError(f"Cannot add past-yield history; missing columns: {sorted(missing)}")
+
+    df = df.copy()
+    years = pd.to_numeric(df["year"], errors="coerce")
+
+    # one yield per district, crop and year
+    district_yield = (
+        df.assign(year=years)
+        .groupby(["district", "crop_species", "year"])["yield"].mean()
+    )
+    # national totals per crop and year, used for an area-weighted national yield
+    national_totals = (
+        df.assign(year=years)
+        .groupby(["crop_species", "year"])[["production", "planted_area"]].sum(min_count=1)
+    )
+
+    district_lags, production_lags, area_lags = [], [], []
+    for lag in range(1, window + 1):
+        past_year = years - lag
+        district_key = pd.MultiIndex.from_arrays([df["district"], df["crop_species"], past_year])
+        national_key = pd.MultiIndex.from_arrays([df["crop_species"], past_year])
+        district_lags.append(district_yield.reindex(district_key).to_numpy())
+        totals = national_totals.reindex(national_key)
+        production_lags.append(totals["production"].to_numpy())
+        area_lags.append(totals["planted_area"].to_numpy())
+
+    district_lags = np.column_stack(district_lags)
+    # use the national data only from years in which the district has data,
+    # so both sides of the ratio cover the same years
+    has_district = ~np.isnan(district_lags)
+    national_production = np.where(has_district, np.column_stack(production_lags), np.nan)
+    national_area = np.where(has_district, np.column_stack(area_lags), np.nan)
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        avg_yield = np.nanmean(district_lags, axis=1)
+        national_yield = np.nansum(national_production, axis=1) / np.nansum(national_area, axis=1)
+    national_yield = np.where(np.isfinite(national_yield) & (national_yield > 0), national_yield, np.nan)
+
+    df["3_year_avg_yield"] = avg_yield
+    df["relative_3_year_avg_yield"] = avg_yield / national_yield
+    df["past_year_yield"] = district_lags[:, 0]
+
+    if verbose:
+        filled = df[PAST_YIELD_FEATURES].notna().mean()
+        print("Past-yield history coverage: " + ", ".join(f"{c}={v:.1%}" for c, v in filled.items()))
+    return df
 
 
 if __name__ == "__main__":

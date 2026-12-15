@@ -1,7 +1,7 @@
 
 #my files
 from ecocrop_rules import rank_crops
-from feature import load_yield_data_features
+from feature import load_yield_data_features, add_past_yield_history, PAST_YIELD_FEATURES
 
 #other general
 import copy
@@ -33,6 +33,28 @@ from lightgbm import LGBMRegressor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DATA_DIR = PROJECT_ROOT / "data" / "model"
+# Columns add_past_yield_history needs, in addition to year and yield.
+PAST_YIELD_SOURCE_COLUMNS = ["district", "crop_species", "production", "planted_area"]
+
+
+def add_fold_past_yield_features(X_train, X_validation, y_train, years, past_yield_data):
+    """Add past-yield history columns to one temporal fold's train and validation rows.
+
+    History is built only from the fold's training rows: validation-year yield,
+    production and planted area are blanked before calculating, so no
+    validation information reaches either partition.
+    """
+    rows = X_train.index.append(X_validation.index)
+    frame = past_yield_data.loc[rows, PAST_YIELD_SOURCE_COLUMNS].copy()
+    frame["year"] = years.loc[rows]
+    frame["yield"] = y_train.reindex(rows)  # NaN for validation rows
+    frame.loc[X_validation.index, ["production", "planted_area"]] = np.nan
+
+    history = add_past_yield_history(frame, verbose=False)[PAST_YIELD_FEATURES]
+    return (
+        X_train.join(history.loc[X_train.index]),
+        X_validation.join(history.loc[X_validation.index]),
+    )
 
 
 def mean_normalized_rmse(y_true, y_pred):
@@ -526,7 +548,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         n_jobs=-1
     )
 
-    models = {
+    models = { #scores for without historical yield 
         "Ensemble": ensemble, #0.57, 
         #"Ensemble Stacking": ensemble_stacking,
         #"Linear Regression": linear_model,
@@ -711,8 +733,14 @@ def print_temporal_species_results(oof_predictions, model_name, verbose=True):
     return species_results
 
 
-def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evaluation_set=""):
-    """Evaluate models with four expanding-window, year-based validation folds."""
+def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evaluation_set="",
+                                past_yield_data=None):
+    """Evaluate models with four expanding-window, year-based validation folds.
+
+    If ``past_yield_data`` is supplied (a frame indexed like ``X`` with
+    district, crop_species, production and planted_area), past-yield history
+    features are calculated within each fold and added to X.
+    """
     temporal_folds = [
         (range(2017, 2021), 2021),
         (range(2017, 2022), 2022),
@@ -741,6 +769,10 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
 
             X_train, X_validation = X.loc[train_mask], X.loc[validation_mask]
             y_train, y_validation = y.loc[train_mask], y.loc[validation_mask]
+            if past_yield_data is not None:
+                X_train, X_validation = add_fold_past_yield_features(
+                    X_train, X_validation, y_train, year_values, past_yield_data
+                )
             fold_model = clone(model)
             fitted_model, fold_results = train_crop_yield_model(
                 X_train, X_validation, y_train, y_validation, fold_model
@@ -884,10 +916,15 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
 
 def test_models( X, y, model_name ,
         categorical_features, numerical_features,
-        results_df, feature_importance, temporal_results, temporal_feature_importances):
+        results_df, feature_importance, temporal_results, temporal_feature_importances,
+        past_yield_data=None):
 
     years = X["year"].copy()
     X = X.drop(columns=["year"])
+
+    # Past-yield features are added per fold, so the models must expect them.
+    if past_yield_data is not None:
+        numerical_features = numerical_features + PAST_YIELD_FEATURES
 
     cat_feature_indices = [
         X.columns.get_loc(col)
@@ -915,7 +952,8 @@ def test_models( X, y, model_name ,
 
     # Temporal evaluation
     temporal_metrics, temporal_importance = perform_4fold_temporal_eval(
-        models_list, X, y, years, evaluation_set=model_name
+        models_list, X, y, years, evaluation_set=model_name,
+        past_yield_data=past_yield_data,
     )
     temporal_results.append(temporal_metrics)
     temporal_feature_importances.append(temporal_importance)
@@ -932,6 +970,9 @@ def main() -> None:
     # get features and target data
     X_orig, y = load_yield_data_features()
 
+    # optional past-yield history features, calculated inside each temporal fold
+    past_yield_data = X_orig[PAST_YIELD_SOURCE_COLUMNS]
+
     #----------------------------------- first model: simple Malaysian (MY)
     # features
     print("First model: Malaysian model")
@@ -941,8 +982,10 @@ def main() -> None:
     #limit columns in X to only those in categorical_features and numerical_features
     X = X_orig[categorical_features + numerical_features + ['year']]
 
-    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features, 
-                results_df, feature_importance, temporal_results, temporal_feature_importances)
+    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features,
+                results_df, feature_importance, temporal_results, temporal_feature_importances,
+                #past_yield_data=past_yield_data
+                )
 
 
 
@@ -970,6 +1013,8 @@ def main() -> None:
         #"rain_days",
         #"heavy_rain_days",
         #"xtrm_rain_days",
+        #"latitude",
+        #"longitude",
         "ph_diff", 
         "pH",
         "soc",
@@ -980,8 +1025,10 @@ def main() -> None:
 
     X = X_orig[categorical_features + numerical_features + ['year'] ]
    
-    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features, 
-                results_df, feature_importance, temporal_results, temporal_feature_importances)
+    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features,
+                results_df, feature_importance, temporal_results, temporal_feature_importances,
+                #past_yield_data=past_yield_data
+                )
 
 
     # model for soil + weather vars only
