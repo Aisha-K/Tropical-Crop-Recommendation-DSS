@@ -33,7 +33,8 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from ecocrop_rules import rank_crops
-from predict import GEO_MODEL_PATH
+from feature import load_yield_data_features
+from predict import ADV_MODEL_PATH, GEO_MODEL_PATH
 from train import predict_crop_mean_baseline, print_temporal_species_results
 
 PLOT_COLOR = "#1976D2"
@@ -111,21 +112,51 @@ def calculate_district_suitability(
     return pd.concat(rows, ignore_index=True), districts
 
 
-def temporal_out_of_fold_predictions(yield_data: pd.DataFrame) -> pd.DataFrame:
-    """Predict validation years using cloned Malaysian models trained earlier.
+def load_advanced_model_data() -> pd.DataFrame:
+    """Load yield records with the engineered features used by the advanced model.
+
+    Uses the same feature loader as ``train.py`` so columns such as
+    ``ph_diff`` match those the advanced model was trained on.
+    """
+    features, target = load_yield_data_features(str(YIELD_DATA_PATH))
+    return features.assign(**{"yield": target})
+
+
+def temporal_out_of_fold_predictions(
+    yield_data: pd.DataFrame,
+    model_path: Path = GEO_MODEL_PATH,
+    features: list[str] | None = None,
+) -> pd.DataFrame:
+    """Predict validation years using clones of a saved model trained earlier.
+
+    ``model_path`` selects the saved model (Malaysian geographic model by
+    default). ``features`` defaults to the columns the saved model was fitted
+    on, falling back to ``MODEL_FEATURES``.
 
     Each validation row also receives an out-of-fold crop-mean baseline
     prediction (``baseline_pred``) computed from that fold's training years
     only, mirroring ``train.perform_4fold_temporal_eval``.
     """
-    data = yield_data.dropna(
-        subset=MODEL_FEATURES + ["year", "yield"]
-    ).copy()
+    fitted_model = joblib.load(model_path)
+    if features is None:
+        features = list(getattr(fitted_model, "feature_names_in_", MODEL_FEATURES))
+    missing = set(features) - set(yield_data.columns)
+    if missing:
+        raise ValueError(
+            f"Data for {Path(model_path).name} is missing features: {sorted(missing)}"
+        )
+
+    # Drop rows missing categorical features, year or yield; numeric gaps are
+    # left for the model pipeline's imputer, as in training.
+    categorical = [
+        column for column in features
+        if not pd.api.types.is_numeric_dtype(yield_data[column])
+    ]
+    data = yield_data.dropna(subset=categorical + ["year", "yield"]).copy()
     data["year"] = pd.to_numeric(data["year"], errors="coerce")
     data["yield"] = pd.to_numeric(data["yield"], errors="coerce")
     data = data.dropna(subset=["year", "yield"])
 
-    fitted_model = joblib.load(GEO_MODEL_PATH)
     fold_predictions: list[pd.DataFrame] = []
     for training_years, validation_year in TEMPORAL_FOLDS:
         train = data[data["year"].isin(training_years)]
@@ -135,10 +166,11 @@ def temporal_out_of_fold_predictions(yield_data: pd.DataFrame) -> pd.DataFrame:
                 f"Cannot make temporal predictions for validation year {validation_year}"
             )
         model = clone(fitted_model)
-        model.fit(train[MODEL_FEATURES], train["yield"])
-        predicted = np.maximum(model.predict(validation[MODEL_FEATURES]), 0)
+        model.fit(train[features], train["yield"])
+        predicted = np.maximum(model.predict(validation[features]), 0)
+        # Baseline uses crop-state means only when the model itself sees state.
         baseline = predict_crop_mean_baseline(
-            train[MODEL_FEATURES], train["yield"], validation[MODEL_FEATURES]
+            train[features], train["yield"], validation[features]
         )
         fold = validation[["crop_species", "year", "yield"]].copy()
         fold["predicted_yield"] = predicted
@@ -146,7 +178,7 @@ def temporal_out_of_fold_predictions(yield_data: pd.DataFrame) -> pd.DataFrame:
         fold["validation_year"] = validation_year
         fold_predictions.append(fold)
         print(
-            f"Predicted {len(fold):,} rows for {validation_year} "
+            f"[{Path(model_path).stem}] Predicted {len(fold):,} rows for {validation_year} "
             f"after training on {min(training_years)}–{max(training_years)}"
         )
     return pd.concat(fold_predictions, ignore_index=True)
@@ -374,7 +406,7 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
     ax.set_xlabel("R² Score")
     ax.set_title(f"Top 10 Species by R² Score for {model_name}")
     ax.axvline(0, color="black", linewidth=0.8)
-    ax.legend()
+    ax.legend(loc="lower right")
     ax.invert_yaxis()
     fig.tight_layout()
     save_figure(fig, f"07_top_species_r2_{model_name.replace(' ', '_')}.png")
@@ -395,7 +427,12 @@ def main() -> None:
     plot_suitability_heatmap(suitability, districts)
     plot_residuals(oof_predictions)
     plot_top_species_r2_vs_baseline(oof_predictions, "Extra Trees Regressor")
-    print(f"Created seven plots in {OUTPUT_DIR}")
+
+    # adv_oof_predictions = temporal_out_of_fold_predictions(
+    #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
+    # )
+
+    print(f"Created eight plots in {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":
