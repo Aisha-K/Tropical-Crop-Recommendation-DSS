@@ -448,39 +448,29 @@ def main() -> None:
     new_yield_df['year'] = pd.to_datetime(new_yield_df['date']).dt.year
 
     print(f"Rows after adding year column to yield dataset: {len(new_yield_df):,}")
-    yield_with_climate_df = new_yield_df.merge(
+    new_yield_df = new_yield_df.merge(
         dataframes[3][1],
         on=["district", "year"],
         how="left",
         sort=False,
         validate="many_to_one",
     )
-    print(f"Rows after merging yield and climate datasets: {len(yield_with_climate_df):,}")
+    print(f"Rows after merging yield and climate datasets: {len(new_yield_df):,}")
 
-    #join ecocrop suitability data
-    yield_with_climate_df =  yield_with_climate_df.merge(
-        ecocrop_df_new.drop(columns="crop_type"),
-        on = "crop_species",
-        how = 'inner',
-        sort  = False,
-        validate = 'many_to_one'
-    )
-    print(f"Rows after merging yield and ecocrop datasets: {len(yield_with_climate_df):,}")
 
     #join with soil data
-    print(f"Rows before merging yield and soil datasets: {len(yield_with_climate_df):,}")
-    yield_with_climate_df = yield_with_climate_df.merge(
+    new_yield_df = new_yield_df.merge(
         dataframes[4][1],
         on = "district",
         how = 'left',
         sort = False,
         validate = "many_to_one"
     )
-    print(f"Rows after merging yield and soil datasets: {len(yield_with_climate_df):,}")
+    print(f"Rows after merging yield and soil datasets: {len(new_yield_df):,}")
 
     #add latitude and longitude columns based on district
     district_lookup_df = pd.read_csv(CLEANED_DATA_DIR / "district_lat_long_cleaned.csv")
-    yield_with_climate_df = yield_with_climate_df.merge(
+    new_yield_df = new_yield_df.merge(
         district_lookup_df[["district", "latitude", "longitude"]],
         on = "district",
         how = 'left',
@@ -488,11 +478,24 @@ def main() -> None:
         validate = "many_to_one"
     )
 
-    #remove certain rows
-    yield_with_climate_df = remove_rows(yield_with_climate_df)
-    summarize_dataset("Yield with climate and soil data", yield_with_climate_df)
+    dataframes.append(("total_yield_", new_yield_df))
 
-    dataframes.append(("yield_with_climate", yield_with_climate_df))
+    print(f"Rows before merging : {len(new_yield_df):,}")
+    #join ecocrop suitability data
+    new_yield_df =  new_yield_df.merge(
+        ecocrop_df_new.drop(columns="crop_type"),
+        on = "crop_species",
+        how = 'inner',
+        sort  = False,
+        validate = 'many_to_one'
+    )
+    print(f"Rows after merging yield and ecocrop datasets: {len(new_yield_df):,}")
+
+    #remove certain rows
+    new_yield_df = remove_rows(new_yield_df)
+    
+    summarize_dataset("Yield with climate and soil data", new_yield_df)
+    dataframes.append(("yield_with_climate", new_yield_df))
 
     ###----- OUTPUT final files
     for name, data in dataframes:

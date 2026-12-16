@@ -4,7 +4,7 @@ Datasets used by the crop recommendation DSS are recorded here.
 
 ## Core Raw Dataset Inventory
 
-Raw datasets should be downloaded and stored in `/data/raw/` before running scripts, except the last two datasets which are retrieved from API calls by running the fetch_* scripts
+Raw datasets should be downloaded and stored in `/data/raw/` before running scripts, except the last climate dataset which is retrieved from API calls by running the fetch_climate_data script
 
 Additionally, three datasets are included in this repo and used by the program
 
