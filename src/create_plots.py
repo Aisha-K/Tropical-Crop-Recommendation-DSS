@@ -47,7 +47,36 @@ from fetch_soil_data import DISTRICT_MAP_FILE, SOIL_DATA_FILES, load_districts
 from predict import ADV_MODEL_PATH, GEO_MODEL_PATH
 from train import predict_crop_mean_baseline, print_temporal_species_results
 
-PLOT_COLOR = "#1976D2"
+PLOT_COLOR = "#1976D2"      # main data colour
+LIGHT_COLOR = "#BBDEFB"     # fills behind PLOT_COLOR
+ACCENT_COLOR = "#C62828"    # reference lines, medians
+NEUTRAL_COLOR = "#9E9E9E"   # baselines and secondary series
+CATEGORY_COLORS = ["#1976D2", "#64B5F6", "#26A69A", "#FFB300", "#8D6E63", "#AB47BC", "#EF5350"]
+# One shared look for every figure: light frame, no top/right spines,
+# consistent font sizes and frameless legends.
+plt.rcParams.update({
+    "figure.facecolor": "white",
+    "axes.edgecolor": "#555555",
+    "axes.linewidth": 0.8,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.axisbelow": True,
+    "axes.titlesize": 13,
+    "axes.titleweight": "bold",
+    "axes.titlepad": 10,
+    "axes.labelsize": 11,
+    "axes.labelcolor": "#333333",
+    "xtick.labelsize": 9.5,
+    "ytick.labelsize": 9.5,
+    "xtick.color": "#444444",
+    "ytick.color": "#444444",
+    "grid.color": "#B0B0B0",
+    "grid.linewidth": 0.6,
+    "legend.frameon": False,
+    "legend.fontsize": 10,
+    "figure.titlesize": 15,
+    "figure.titleweight": "bold",
+})
 DISTRICT_LIMIT = 20
 TEMPORAL_FOLDS = (
     (range(2017, 2021), 2021),
@@ -58,6 +87,8 @@ TEMPORAL_FOLDS = (
 MODEL_FEATURES = ["crop_species", "crop_type", "district", "state"]
 
 WEATHER_DATA_PATH = PROCESSED_DIR / "weather_df_api_2016_2024_cleaned.csv"
+AREA_DATA_PATH = RAW_DIR / "crops_district_area.csv"
+PRODUCTION_DATA_PATH = RAW_DIR / "crops_district_production.csv"
 SOIL_CSV_PATH = RAW_DIR / "soil_data.csv"
 # SoilGrids stores integers; divide by these to get conventional units.
 # The raw TIFFs and soil_data.csv (district means of the TIFFs) share the scale.
@@ -201,7 +232,8 @@ def temporal_out_of_fold_predictions(
         model = clone(fitted_model)
         model.fit(train[features], train["yield"])
         predicted = np.maximum(model.predict(validation[features]), 0)
-        # Baseline uses crop-state means only when the model itself sees state.
+        # Baseline uses crop-district, then crop-state, then crop means, using
+        # only the location columns the model itself sees.
         baseline = predict_crop_mean_baseline(
             train[features], train["yield"], validation[features]
         )
@@ -245,12 +277,13 @@ def plot_yield_distributions(yield_data: pd.DataFrame) -> None:
 
     fig, ax = plt.subplots(figsize=(13, 6))
     sns.boxenplot(data=plot_values, x="crop_label", y="yield", order=labels,
-                  color=PLOT_COLOR, line_kws={"color": "#C62828", "linewidth": 1.6},
-                  flier_kws={"s": 4, "alpha": 0.35}, ax=ax)
+                  color=PLOT_COLOR, line_kws={"color": ACCENT_COLOR, "linewidth": 1.6},
+                  flier_kws={"s": 4, "alpha": 0.35, "color": NEUTRAL_COLOR}, ax=ax)
     ax.set_title("Observed yield distributions for crops with the smallest and largest ranges")
     ax.set_xlabel("Crop species")
     ax.set_ylabel("Yield (tonnes per hectare)")
     ax.tick_params(axis="x", rotation=35)
+    plt.setp(ax.get_xticklabels(), ha="right", rotation_mode="anchor")
     ax.grid(axis="y", alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "01_yield_distribution_by_crop.png")
@@ -269,11 +302,12 @@ def plot_suitability_by_district(
     labels = districts
     fig, ax = plt.subplots(figsize=(14, 6))
     ax.boxplot(box_values, tick_labels=labels, patch_artist=True,
-               boxprops={"facecolor": "#C8E6C9", "edgecolor": "#388E3C"},
-               medianprops={"color": "#C62828", "linewidth": 1.6},
-               whiskerprops={"color": "#388E3C"},
-               capprops={"color": "#388E3C"},
-               flierprops={"marker": ".", "markersize": 2, "alpha": 0.3})
+               boxprops={"facecolor": LIGHT_COLOR, "edgecolor": PLOT_COLOR},
+               medianprops={"color": ACCENT_COLOR, "linewidth": 1.6},
+               whiskerprops={"color": PLOT_COLOR},
+               capprops={"color": PLOT_COLOR},
+               flierprops={"marker": ".", "markersize": 2, "alpha": 0.3,
+                           "markeredgecolor": NEUTRAL_COLOR})
     ax.set_title(
         "EcoCrop suitability scores by district\n"
         "(district pH; moderate fertility and low salinity held constant)"
@@ -282,6 +316,7 @@ def plot_suitability_by_district(
     ax.set_ylabel("Suitability score (0–100)")
     ax.set_ylim(0, 100)
     ax.tick_params(axis="x", rotation=35)
+    plt.setp(ax.get_xticklabels(), ha="right", rotation_mode="anchor")
     ax.grid(axis="y", alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "02_suitability_scores_by_district.png")
@@ -293,7 +328,7 @@ def plot_actual_vs_predicted(oof: pd.DataFrame) -> None:
     predicted = oof["predicted_yield"].to_numpy()
     max_value = float(np.nanmax([actual.max(), predicted.max()]))
     ax.scatter(actual, predicted, s=13, alpha=0.3, color=PLOT_COLOR, edgecolors="none")
-    ax.plot([0, max_value], [0, max_value], linestyle="--", color="#C62828",
+    ax.plot([0, max_value], [0, max_value], linestyle="--", color=ACCENT_COLOR,
             linewidth=1.6, label="Perfect prediction")
     ax.set_xlim(left=0)
     ax.set_xlim(right=80)
@@ -302,8 +337,8 @@ def plot_actual_vs_predicted(oof: pd.DataFrame) -> None:
     ax.set_title("Actual versus predicted crop yield")
     ax.set_xlabel("Actual yield (tonnes per hectare)")
     ax.set_ylabel("Predicted yield (tonnes per hectare)")
-    ax.legend(frameon=False)
-    ax.grid(alpha=0.2)
+    ax.legend(loc="upper left")
+    ax.grid(alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "03_actual_vs_predicted_yield.png")
 
@@ -352,7 +387,7 @@ def plot_ecocrop_vs_yield_score(
     )
     ax.set_xlabel("Mean EcoCrop suitability score (0–100)")
     ax.set_ylabel("Relative yield score (0–100)")
-    ax.grid(alpha=0.2)
+    ax.grid(alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "04_ecocrop_score_vs_yield_score.png")
 
@@ -381,6 +416,7 @@ def plot_suitability_heatmap(
     )
     ax.set_xlabel(f"District (top {len(districts)} by record coverage)")
     ax.set_ylabel("Crop species")
+    ax.spines[:].set_visible(True)
     fig.colorbar(image, ax=ax, label="Suitability score (0–100)", shrink=0.8)
     fig.tight_layout()
     save_figure(fig, "05_suitability_score_heatmap.png")
@@ -391,11 +427,11 @@ def plot_residuals(oof: pd.DataFrame) -> None:
     fig, ax = plt.subplots(figsize=(8, 6))
     ax.scatter(oof["predicted_yield"], residuals, s=13, alpha=0.3,
                color=PLOT_COLOR, edgecolors="none")
-    ax.axhline(0, linestyle="--", color="#C62828", linewidth=1.5)
+    ax.axhline(0, linestyle="--", color=ACCENT_COLOR, linewidth=1.5)
     ax.set_title("Residuals versus predicted yield")
     ax.set_xlabel("Predicted yield (tonnes per hectare)")
     ax.set_ylabel("Residual (actual − predicted yield)")
-    ax.grid(alpha=0.2)
+    ax.grid(alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "06_residuals_vs_predicted_yield.png")
 
@@ -428,20 +464,89 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
         y + height / 2,
         top_species["Baseline_R2"],
         height,
-        label="Mean Baseline",
-        color="grey"
+        label="Crop-mean baseline",
+        color=NEUTRAL_COLOR
     )
     ax.set_yticks(y)
     ax.set_yticklabels([
         crop.replace("_", " ") for crop in top_species["crop_species"]
     ])
-    ax.set_xlabel("R² Score")
-    ax.set_title(f"Top 10 Species by R² Score for {model_name}")
-    ax.axvline(0, color="black", linewidth=0.8)
+    ax.set_xlabel("R² score")
+    ax.set_title(f"Top 10 crop species by R² score — {model_name}")
+    ax.axvline(0, color="#333333", linewidth=0.8)
+    ax.grid(axis="x", alpha=0.25)
     ax.legend(loc="lower right")
     ax.invert_yaxis()
     fig.tight_layout()
     save_figure(fig, f"07_top_species_r2_{model_name.replace(' ', '_')}.png")
+
+
+def plot_observations_per_year(yield_data: pd.DataFrame) -> None:
+    """Bar chart of the number of yield records (district-crop rows) per year."""
+    years = pd.to_numeric(yield_data["year"], errors="coerce").dropna().astype(int)
+    counts = years.value_counts().sort_index()
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+    bars = ax.bar(counts.index.astype(str), counts.to_numpy(), color=PLOT_COLOR, width=0.65)
+    ax.bar_label(bars, labels=[f"{value:,}" for value in counts], padding=3, fontsize=9)
+    ax.set_title("Yield observations per year")
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Number of observations (district × crop)")
+    ax.set_ylim(0, counts.max() * 1.12)
+    ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda value, _: f"{value:,.0f}"))
+    ax.grid(axis="y", alpha=0.25)
+    fig.tight_layout()
+    save_figure(fig, "11_yield_observations_per_year.png")
+
+
+def plot_area_and_production_by_year(
+    area_path: Path = AREA_DATA_PATH,
+    production_path: Path = PRODUCTION_DATA_PATH,
+) -> None:
+    """Total planted area and production per year, stacked by crop type.
+
+    Uses the raw district-level area and production files, summed over all
+    districts and crops in each crop type.
+    """
+    panels = [
+        (area_path, "planted_area", "Planted area (thousand ha)"),
+        (production_path, "production", "Production (thousand tonnes)"),
+    ]
+    totals = {}
+    for path, column, _ in panels:
+        data = pd.read_csv(path)
+        data["year"] = pd.to_datetime(data["date"], errors="coerce").dt.year
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+        totals[column] = (
+            data.dropna(subset=["year"])
+            .groupby(["year", "crop_type"])[column].sum()
+            .unstack("crop_type", fill_value=0) / 1000
+        )
+
+    crop_types = sorted(set().union(*(frame.columns for frame in totals.values())))
+    palette = dict(zip(crop_types, CATEGORY_COLORS))
+
+    fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
+    for ax, (_, column, label) in zip(axes, panels):
+        frame = totals[column].reindex(columns=crop_types, fill_value=0)
+        bottom = np.zeros(len(frame))
+        x = frame.index.astype(int).astype(str)
+        for crop_type in crop_types:
+            ax.bar(x, frame[crop_type], bottom=bottom, width=0.65,
+                   color=palette[crop_type], edgecolor="white", linewidth=0.5,
+                   label=crop_type.replace("_", " "))
+            bottom += frame[crop_type].to_numpy()
+        ax.set_title(label.split(" (")[0] + " by year")
+        ax.set_xlabel("Year")
+        ax.set_ylabel(label)
+        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda value, _: f"{value:,.0f}"))
+        ax.grid(axis="y", alpha=0.25)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles[::-1], labels[::-1], title="Crop type", loc="center left",
+               bbox_to_anchor=(1.0, 0.5))
+    fig.suptitle("Malaysian crop planted area and production (all districts)")
+    fig.tight_layout()
+    save_figure(fig, "12_area_and_production_by_year.png")
 
 
 def _geometry_polygons(geometry: dict) -> list[list]:
@@ -486,6 +591,7 @@ def _format_map_axes(ax: plt.Axes, bounds: tuple[float, float, float, float]) ->
     ax.set_xlabel("Longitude (°E)")
     ax.set_ylabel("Latitude (°N)")
     ax.set_facecolor("#EAF2F8")
+    ax.spines[:].set_visible(True)  # maps keep a full frame around the sea
 
 
 def _robust_limits(values: np.ndarray) -> tuple[float, float]:
@@ -626,7 +732,7 @@ def plot_climate_beeswarm(
         ax.grid(axis="y", alpha=0.25)
     for ax in axes.flat[len(variables):]:
         ax.set_visible(False)
-    fig.suptitle("District climate by year (each point is one district)", fontsize=14)
+    fig.suptitle("District climate by year (each point is one district)")
     with warnings.catch_warnings():
         # Swarms are laid out each time the figure is drawn. Where many
         # districts share a value (e.g. 0 extreme rain days) not every point
@@ -655,6 +761,8 @@ def main() -> None:
     plot_soil_raster_heatmaps()
     plot_soil_district_heatmaps()
     plot_climate_beeswarm()
+    plot_observations_per_year(yield_data)
+    plot_area_and_production_by_year()
 
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
