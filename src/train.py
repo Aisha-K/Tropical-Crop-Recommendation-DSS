@@ -40,6 +40,20 @@ PAST_YIELD_SOURCE_COLUMNS = ["district", "state", "crop_species", "production", 
 FOLD_HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 
 
+def add_full_history_features(X, y, years, past_yield_data):
+    """Add past-yield history and the shrunk crop-district mean to every row of X.
+
+    For fitting a final model on all years. Each row still uses only years
+    before its own, matching what add_fold_past_yield_features gives a fold.
+    """
+    frame = past_yield_data.loc[X.index, PAST_YIELD_SOURCE_COLUMNS].copy()
+    frame["year"] = years.loc[X.index]
+    frame["yield"] = y.loc[X.index]
+    history = add_past_yield_history(frame, verbose=False)
+    history = add_shrunk_cell_mean(history, verbose=False)[FOLD_HISTORY_FEATURES]
+    return X.join(history)
+
+
 def add_fold_past_yield_features(X_train, X_validation, y_train, years, past_yield_data):
     """Add past-yield history and the shrunk crop-district mean to one temporal fold.
 
@@ -1001,9 +1015,11 @@ def main() -> None:
 
 
 
-    X = X.drop(columns=["year"])
+    # final model uses the same history features as the evaluation;
+    # predict.py builds them for the year after the last one in the data
+    X = add_full_history_features(X.drop(columns=["year"]), y, X_orig["year"], past_yield_data)
     #save final models (ensemble for geo model)
-    model = create_models([], numerical_features, categorical_features)["Extra Trees Regressor"]
+    model = create_models([], numerical_features + FOLD_HISTORY_FEATURES, categorical_features)["Extra Trees Regressor"]
     model = model.fit(X, y)
     joblib.dump(model, MODEL_DATA_DIR / f"final_MY.pkl")
     print("Model saved: Final_MY.pkl")

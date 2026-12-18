@@ -22,6 +22,20 @@ DATA_FILES = {
     "soil_district_data": (RAW_DATA_DIR / "soil_data.csv", None)
 }
 
+# EcoCrop columns kept in ecocrop_matched_cleaned.csv: the suitability rules
+# (ecocrop_rules.score_crop), the app and catalogue (CAT, ScientificName) and
+# the price-matching aliases (COMNAME).
+ECOCROP_MATCHED_COLUMNS = [
+    "crop_species", "crop_type", "ScientificName", "COMNAME", "CAT",
+    "TOPMN", "TOPMX", "TMIN", "TMAX",
+    "ROPMN", "ROPMX", "RMIN", "RMAX",
+    "PHOPMN", "PHOPMX", "PHMIN", "PHMAX",
+    "FER", "FERR", "SAL", "SALR",
+]
+# EcoCrop columns kept in yield_with_climate_cleaned.csv: the engineered
+# features in feature.load_yield_data_features and the DNN inputs.
+YIELD_ECOCROP_COLUMNS = ["TOPMN", "TOPMX", "TMIN", "TMAX", "ROPMN", "ROPMX", "PHOPMN", "PHOPMX"]
+
 LOOKUP_TABLES = {
     "item_lookup": (RAW_DATA_DIR / "lookup_item.csv", None),
     "premise_lookup": (RAW_DATA_DIR / "lookup_premise.csv", None),
@@ -228,7 +242,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
     #manually join yam to "Colocasia esculenta" from eco crop, as it is referred to as keladi/yam in malaysia
     keladi_row = ecocrop_df[ecocrop_df["ScientificName"] == "Colocasia esculenta"]
     #special processing for keladi yam
-    joined = pd.concat([joined, keladi_row.assign(crop_species="yam", crop_type="cash_crop", count = 67)], ignore_index=True)
+    joined = pd.concat([joined, keladi_row.assign(crop_species="yam", crop_type="cash_crops", count = 67)], ignore_index=True)
     joined = joined.loc[joined["EcoPortCode"] != 5387] #remove other yam
     joined = joined.loc[joined["EcoPortCode"] != 400] #remove other yam
 
@@ -344,8 +358,10 @@ def remove_rows(df):
         print(f"After removing extreme yield outliers, {len(df)} rows remain.")
 
     #remove rows where area is less than 0.1 ha, unsure of quality
-    df = df[df['planted_area'] >= 0.1]
-    print(f"Removed {len(df[df['planted_area'] < 0.1])} rows with planted area < 0.1 ha.")
+    if 'planted_area' in df.columns:
+        small_area = df['planted_area'] < 0.1
+        print(f"Removed {small_area.sum()} rows with planted area < 0.1 ha.")
+        df = df[~small_area]
 
     return df
 
@@ -433,7 +449,9 @@ def main() -> None:
     ecocrop_df_new = ecocrop_df_new[ecocrop_df_new['count'] > 9]
     ecocrop_df_new = remove_rows(ecocrop_df_new)
     ecocrop_df_unmatched = ecocrop_df_new[ecocrop_df_new["ScientificName"].isna()].copy()
-    ecocrop_df_new = ecocrop_df_new[ecocrop_df_new["ScientificName"].notna()].copy()
+    ecocrop_df_new = ecocrop_df_new.loc[
+        ecocrop_df_new["ScientificName"].notna(), ECOCROP_MATCHED_COLUMNS
+    ].copy()
     dataframes.append(("ecocrop_matched", ecocrop_df_new))
     dataframes.append(("unmatched_in_ecocrop", ecocrop_df_unmatched))
 
@@ -487,7 +505,7 @@ def main() -> None:
     print(f"Rows before merging : {len(new_yield_df):,}")
     #join ecocrop suitability data
     new_yield_df =  new_yield_df.merge(
-        ecocrop_df_new.drop(columns="crop_type"),
+        ecocrop_df_new[["crop_species"] + YIELD_ECOCROP_COLUMNS],
         on = "crop_species",
         how = 'inner',
         sort  = False,

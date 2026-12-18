@@ -1,4 +1,6 @@
 from ecocrop_rules import rank_crops
+from feature import (add_past_yield_history, add_shrunk_cell_mean,
+                     PAST_YIELD_FEATURES, SHRUNK_CELL_FEATURES)
 from pathlib import Path
 import joblib
 import numpy as np
@@ -12,7 +14,11 @@ GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "final
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
 ANNUAL_PRICE_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "commodity_prices_2026_annual_average.csv"
+# yield records; past-yield history features are built from these in get_history_features
 YIELD_DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "yield_with_climate_cleaned.csv"
+# columns add_past_yield_history and add_shrunk_cell_mean need
+HISTORY_SOURCE_COLUMNS = ["state", "district", "crop_species", "year", "yield", "production", "planted_area"]
+HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 #WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
 DISTRICT_LAT_LONG_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "district_lat_long_cleaned.csv"
 
@@ -50,6 +56,39 @@ def load_national_mean_yields() -> pd.Series:
         totals["planted_area"].where(totals["planted_area"].gt(0))
     )
     return national_means.replace([np.inf, -np.inf], np.nan)
+
+@st.cache_resource
+def load_yield_history_data() -> pd.DataFrame:
+    """Load the yield records the history features are built from."""
+    return pd.read_csv(YIELD_DATA_PATH, usecols=HISTORY_SOURCE_COLUMNS)
+
+
+def get_history_features(crop_species: pd.Series, state: str, district: str) -> pd.DataFrame:
+    """Build past-yield and shrunk-mean features for crops in one district.
+
+    Predictions are for the year after the last year in the data. 2025 data
+    is not available, so 2024 serves as "last year": past_year_yield is the
+    2024 yield, 3_year_avg_yield covers 2022-2024, and the shrunk mean uses
+    every year up to 2024. A crop never grown in the district gets no
+    past-yield values (the model's imputer fills them) and its state's mean
+    as the shrunk mean.
+    """
+    history = load_yield_history_data()
+    prediction_year = int(history["year"].max()) + 1
+    new_rows = pd.DataFrame({
+        "state": state,
+        "district": district,
+        "crop_species": crop_species.astype(str).to_numpy(),
+        "year": prediction_year,
+        "yield": np.nan,
+        "production": np.nan,
+        "planted_area": np.nan,
+    })
+    combined = pd.concat([history, new_rows], ignore_index=True)
+    features = add_past_yield_history(combined, verbose=False)
+    features = add_shrunk_cell_mean(features, verbose=False)
+    return features.iloc[len(history):][HISTORY_FEATURES].reset_index(drop=True)
+
 
 # @st.cache_resource
 # def load_2027_weather_data():
@@ -153,10 +192,13 @@ def predict_yield_MY(crops: pd.DataFrame, state: str, district: str, weather_fea
     eco_data = load_eco_suitability_data().drop_duplicates("crop_species").set_index("crop_species")
     model_features = pd.DataFrame({
         "crop_species": crops["crop_species"].astype(str),
-        "crop_type": crops["crop_species"].map(eco_data["CAT"]).fillna("unknown"),
+        "crop_type": crops["crop_species"].map(eco_data["crop_type"]).fillna("unknown"),
         "district": district,
         "state": state,
-    })
+    }).reset_index(drop=True)
+    model_features = model_features.join(
+        get_history_features(model_features["crop_species"], state, district)
+    )
     predictions = np.maximum(model.predict(model_features), 0)
 
     results = crops.copy()
@@ -175,7 +217,7 @@ def predict_yield_adv(crops, weather_features, soil_features):
     eco_data = load_eco_suitability_data().drop_duplicates("crop_species")
     candidates = crops[["crop_species"]].drop_duplicates()
     crop_data = candidates.merge(eco_data[eco_columns], on="crop_species", how="left")
-    crop_categories = eco_data.set_index("crop_species")["CAT"]
+    crop_categories = eco_data.set_index("crop_species")["crop_type"]
     crop_data["crop_type"] = crop_data["crop_species"].map(crop_categories).fillna("unknown")
 
     crop_data["avg_temp_max"] = weather_features["avg_temp_max"]

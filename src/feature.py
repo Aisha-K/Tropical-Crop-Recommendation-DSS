@@ -4,6 +4,8 @@
 from pathlib import Path
 from typing import Optional, Tuple
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -106,7 +108,9 @@ def add_past_yield_history(df: pd.DataFrame, window: int = 3, verbose: bool = Tr
     national_production = np.where(has_district, np.column_stack(production_lags), np.nan)
     national_area = np.where(has_district, np.column_stack(area_lags), np.nan)
 
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():
+        # rows with no yield in the previous years get NaN, which is intended
+        warnings.filterwarnings("ignore", message="Mean of empty slice", category=RuntimeWarning)
         avg_yield = np.nanmean(district_lags, axis=1)
         national_yield = np.nansum(national_production, axis=1) / np.nansum(national_area, axis=1)
     national_yield = np.where(np.isfinite(national_yield) & (national_yield > 0), national_yield, np.nan)
