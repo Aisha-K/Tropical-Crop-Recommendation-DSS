@@ -121,6 +121,62 @@ def add_past_yield_history(df: pd.DataFrame, window: int = 3, verbose: bool = Tr
     return df
 
 
+SHRUNK_CELL_FEATURES = ["shrunk_cell_mean_yield"]
+
+
+def add_shrunk_cell_mean(df: pd.DataFrame, k: float = 3, verbose: bool = True) -> pd.DataFrame:
+    """Add a shrunk crop-district mean yield, built from earlier years only.
+
+    For a row in year t, using only rows from years before t that have a yield:
+
+    * ``cell_mean``: mean yield of the crop in the row's district, over ``n`` years.
+    * ``prior``: mean yield of the crop in the row's state (the crop's national
+      mean if the state has none).
+    * ``shrunk_cell_mean_yield = (n * cell_mean + k * prior) / (n + k)``, so a
+      district with few years of data leans on its state, and one with no data
+      gets the state value. NaN when the crop has no earlier data at all.
+
+    Using only earlier years, like ``add_past_yield_history``, means a training
+    row's value never contains its own yield. A leave-one-out mean would: within
+    one crop-district it falls exactly as the row's yield rises, which a model
+    that also sees crop and district can learn and exploit.
+    """
+    required = {"district", "state", "crop_species", "year", "yield"}
+    missing = required - set(df.columns)
+    if missing:
+        raise KeyError(f"Cannot add shrunk cell mean; missing columns: {sorted(missing)}")
+
+    df = df.copy()
+    years = pd.to_numeric(df["year"], errors="coerce")
+    known = df["yield"].notna()
+    shrunk = pd.Series(np.nan, index=df.index, dtype=float)
+
+    for year in sorted(years.dropna().unique()):
+        past = df[known & (years < year)]
+        if past.empty:
+            continue
+        rows = df[years == year]
+
+        cell = past.groupby(["crop_species", "district"])["yield"].agg(["sum", "size"])
+        cell = cell.reindex(pd.MultiIndex.from_frame(rows[["crop_species", "district"]]))
+        cell_sum = cell["sum"].fillna(0).to_numpy()
+        n = cell["size"].fillna(0).to_numpy()
+
+        crop_state = past.groupby(["crop_species", "state"])["yield"].mean()
+        prior = pd.Series(
+            crop_state.reindex(pd.MultiIndex.from_frame(rows[["crop_species", "state"]])).to_numpy(),
+            index=rows.index,
+        ).fillna(rows["crop_species"].map(past.groupby("crop_species")["yield"].mean()))
+
+        shrunk.loc[rows.index] = (cell_sum + k * prior.to_numpy()) / (n + k)
+
+    df["shrunk_cell_mean_yield"] = shrunk
+
+    if verbose:
+        print(f"Shrunk cell mean coverage: {shrunk.notna().mean():.1%}")
+    return df
+
+
 if __name__ == "__main__":
 	X, y = load_yield_data_features()
 	print(f"Features: {X.shape[0]} rows, {X.shape[1]} columns")

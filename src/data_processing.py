@@ -343,6 +343,10 @@ def remove_rows(df):
             )
         print(f"After removing extreme yield outliers, {len(df)} rows remain.")
 
+    #remove rows where area is less than 0.1 ha, unsure of quality
+    df = df[df['planted_area'] >= 0.1]
+    print(f"Removed {len(df[df['planted_area'] < 0.1])} rows with planted area < 0.1 ha.")
+
     return df
 
 #--------------------------------- MAIN

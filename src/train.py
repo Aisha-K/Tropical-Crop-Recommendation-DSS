@@ -1,7 +1,8 @@
 
 #my files
 from ecocrop_rules import rank_crops
-from feature import load_yield_data_features, add_past_yield_history, PAST_YIELD_FEATURES
+from feature import (load_yield_data_features, add_past_yield_history, PAST_YIELD_FEATURES,
+                     add_shrunk_cell_mean, SHRUNK_CELL_FEATURES)
 
 #other general
 import copy
@@ -33,14 +34,16 @@ from lightgbm import LGBMRegressor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DATA_DIR = PROJECT_ROOT / "data" / "model"
-# Columns add_past_yield_history needs, in addition to year and yield.
-PAST_YIELD_SOURCE_COLUMNS = ["district", "crop_species", "production", "planted_area"]
+# Columns add_past_yield_history and add_shrunk_cell_mean need, in addition to year and yield.
+PAST_YIELD_SOURCE_COLUMNS = ["district", "state", "crop_species", "production", "planted_area"]
+# Every column add_fold_past_yield_features adds to a fold.
+FOLD_HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 
 
 def add_fold_past_yield_features(X_train, X_validation, y_train, years, past_yield_data):
-    """Add past-yield history columns to one temporal fold's train and validation rows.
+    """Add past-yield history and the shrunk crop-district mean to one temporal fold.
 
-    History is built only from the fold's training rows: validation-year yield,
+    Both are built only from the fold's training rows: validation-year yield,
     production and planted area are blanked before calculating, so no
     validation information reaches either partition.
     """
@@ -50,7 +53,8 @@ def add_fold_past_yield_features(X_train, X_validation, y_train, years, past_yie
     frame["yield"] = y_train.reindex(rows)  # NaN for validation rows
     frame.loc[X_validation.index, ["production", "planted_area"]] = np.nan
 
-    history = add_past_yield_history(frame, verbose=False)[PAST_YIELD_FEATURES]
+    history = add_past_yield_history(frame, verbose=False)
+    history = add_shrunk_cell_mean(history, verbose=False)[FOLD_HISTORY_FEATURES]
     return (
         X_train.join(history.loc[X_train.index]),
         X_validation.join(history.loc[X_validation.index]),
@@ -745,8 +749,9 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
     """Evaluate models with four expanding-window, year-based validation folds.
 
     If ``past_yield_data`` is supplied (a frame indexed like ``X`` with
-    district, crop_species, production and planted_area), past-yield history
-    features are calculated within each fold and added to X.
+    district, state, crop_species, production and planted_area), past-yield
+    history and shrunk crop-district mean features are calculated within each
+    fold and added to X.
     """
     temporal_folds = [
         (range(2017, 2021), 2021),
@@ -929,9 +934,9 @@ def test_models( X, y, model_name ,
     years = X["year"].copy()
     X = X.drop(columns=["year"])
 
-    # Past-yield features are added per fold, so the models must expect them.
+    # Past-yield and shrunk-mean features are added per fold, so the models must expect them.
     if past_yield_data is not None:
-        numerical_features = numerical_features + PAST_YIELD_FEATURES
+        numerical_features = numerical_features + FOLD_HISTORY_FEATURES
 
     cat_feature_indices = [
         X.columns.get_loc(col)
@@ -991,7 +996,7 @@ def main() -> None:
 
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Malaysian model",categorical_features, numerical_features,
                 results_df, feature_importance, temporal_results, temporal_feature_importances,
-                #past_yield_data=past_yield_data
+                past_yield_data=past_yield_data
                 )
 
 
@@ -1034,7 +1039,7 @@ def main() -> None:
    
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features,
                 results_df, feature_importance, temporal_results, temporal_feature_importances,
-                #past_yield_data=past_yield_data
+                past_yield_data=past_yield_data
                 )
 
 
