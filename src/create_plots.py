@@ -45,7 +45,9 @@ from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
 from fetch_soil_data import DISTRICT_MAP_FILE, SOIL_DATA_FILES, load_districts
 from predict import ADV_MODEL_PATH, GEO_MODEL_PATH
-from train import predict_crop_mean_baseline, print_temporal_species_results
+from train import (predict_crop_mean_baseline, print_temporal_species_results,
+                   add_fold_past_yield_features, FOLD_HISTORY_FEATURES,
+                   PAST_YIELD_SOURCE_COLUMNS)
 
 PLOT_COLOR = "#1976D2"      # main data colour
 LIGHT_COLOR = "#BBDEFB"     # fills behind PLOT_COLOR
@@ -200,11 +202,23 @@ def temporal_out_of_fold_predictions(
     Each validation row also receives an out-of-fold crop-mean baseline
     prediction (``baseline_pred``) computed from that fold's training years
     only, mirroring ``train.perform_4fold_temporal_eval``.
+
+    If the model uses past-yield history features, they are built inside each
+    fold from that fold's training years, as in ``train.py``.
     """
     fitted_model = joblib.load(model_path)
     if features is None:
         features = list(getattr(fitted_model, "feature_names_in_", MODEL_FEATURES))
-    missing = set(features) - set(yield_data.columns)
+    history_features = [column for column in features if column in FOLD_HISTORY_FEATURES]
+    base_features = [column for column in features if column not in FOLD_HISTORY_FEATURES]
+    if history_features:
+        missing_sources = set(PAST_YIELD_SOURCE_COLUMNS) - set(yield_data.columns)
+        if missing_sources:
+            raise ValueError(
+                f"Data for {Path(model_path).name} is missing columns needed for "
+                f"history features: {sorted(missing_sources)}"
+            )
+    missing = set(base_features) - set(yield_data.columns)
     if missing:
         raise ValueError(
             f"Data for {Path(model_path).name} is missing features: {sorted(missing)}"
@@ -213,7 +227,7 @@ def temporal_out_of_fold_predictions(
     # Drop rows missing categorical features, year or yield; numeric gaps are
     # left for the model pipeline's imputer, as in training.
     categorical = [
-        column for column in features
+        column for column in base_features
         if not pd.api.types.is_numeric_dtype(yield_data[column])
     ]
     data = yield_data.dropna(subset=categorical + ["year", "yield"]).copy()
@@ -229,13 +243,18 @@ def temporal_out_of_fold_predictions(
             raise ValueError(
                 f"Cannot make temporal predictions for validation year {validation_year}"
             )
+        X_train, X_validation = train[base_features], validation[base_features]
+        if history_features:
+            X_train, X_validation = add_fold_past_yield_features(
+                X_train, X_validation, train["yield"], data["year"], data
+            )
         model = clone(fitted_model)
-        model.fit(train[features], train["yield"])
-        predicted = np.maximum(model.predict(validation[features]), 0)
+        model.fit(X_train[features], train["yield"])
+        predicted = np.maximum(model.predict(X_validation[features]), 0)
         # Baseline uses crop-district, then crop-state, then crop means, using
         # only the location columns the model itself sees.
         baseline = predict_crop_mean_baseline(
-            train[features], train["yield"], validation[features]
+            train[base_features], train["yield"], validation[base_features]
         )
         fold = validation[["crop_species", "year", "yield"]].copy()
         fold["predicted_yield"] = predicted
@@ -450,6 +469,7 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
 
     species_results = print_temporal_species_results(species_input, model_name, False)
     top_species = species_results.nlargest(10, "R2").copy()
+    top_species["R2_difference"] = top_species["R2"] - top_species["Baseline_R2"]
     y = np.arange(len(top_species))
     height = 0.35
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -467,9 +487,19 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
         label="Crop-mean baseline",
         color=NEUTRAL_COLOR
     )
+    # label each species with the model's R² gain over the baseline
+    x_max = float(np.nanmax(top_species[["R2", "Baseline_R2"]].to_numpy()))
+    for position, (_, row) in zip(y, top_species.iterrows()):
+        ax.text(
+            max(row["R2"], row["Baseline_R2"], 0) + 0.02, position,
+            f"{row['R2_difference']:+.2f}", va="center", fontsize=9,
+            color=PLOT_COLOR if row["R2_difference"] >= 0 else ACCENT_COLOR,
+        )
+    ax.set_xlim(right=max(x_max, 0) + 0.15)
     ax.set_yticks(y)
     ax.set_yticklabels([
-        crop.replace("_", " ") for crop in top_species["crop_species"]
+        f"{crop.replace('_', ' ')} (n={n})"
+        for crop, n in zip(top_species["crop_species"], top_species["n_validation"])
     ])
     ax.set_xlabel("R² score")
     ax.set_title(f"Top 10 crop species by R² score — {model_name}")
@@ -479,6 +509,67 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
     ax.invert_yaxis()
     fig.tight_layout()
     save_figure(fig, f"07_top_species_r2_{model_name.replace(' ', '_')}.png")
+
+
+def plot_species_largest_r2_difference(
+    oof_predictions: pd.DataFrame, model_name: str, min_rows: int = 20
+) -> None:
+    """Plot the 10 species where model and crop-mean baseline R² differ most.
+
+    Species are ranked by the absolute difference between the model's and the
+    baseline's per-species out-of-fold R², so both species the model improves
+    and species where the baseline does better can appear. Species with fewer
+    than ``min_rows`` validation rows are left out, as R² on a handful of rows
+    can swing to extreme values.
+    """
+    required = {"crop_species", "yield", "predicted_yield", "baseline_pred", "validation_year"}
+    missing = required - set(oof_predictions.columns)
+    if missing:
+        raise ValueError(f"Out-of-fold predictions are missing columns: {sorted(missing)}")
+    species_input = oof_predictions.assign(
+        actual=oof_predictions["yield"],
+        y_pred=oof_predictions["predicted_yield"],
+    )
+
+    species_results = print_temporal_species_results(species_input, model_name, False)
+    species_results = species_results[species_results["n_validation"] >= min_rows].copy()
+    species_results["R2_difference"] = species_results["R2"] - species_results["Baseline_R2"]
+    top_species = (
+        species_results.dropna(subset=["R2_difference"])
+        .assign(abs_difference=lambda frame: frame["R2_difference"].abs())
+        .nlargest(10, "abs_difference")
+        .sort_values("R2_difference", ascending=False)
+    )
+
+    y = np.arange(len(top_species))
+    height = 0.35
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.barh(y - height / 2, top_species["R2"], height, label=model_name, color=PLOT_COLOR)
+    ax.barh(
+        y + height / 2, top_species["Baseline_R2"], height,
+        label="Crop-mean baseline", color=NEUTRAL_COLOR,
+    )
+    x_max = float(np.nanmax(top_species[["R2", "Baseline_R2"]].to_numpy()))
+    for position, (_, row) in zip(y, top_species.iterrows()):
+        ax.text(
+            max(row["R2"], row["Baseline_R2"], 0) + 0.02, position,
+            f"{row['R2_difference']:+.2f}", va="center", fontsize=9,
+            color=PLOT_COLOR if row["R2_difference"] >= 0 else ACCENT_COLOR,
+        )
+    ax.set_xlim(right=max(x_max, 0) + 0.15)
+    ax.set_yticks(y)
+    ax.set_yticklabels([
+        f"{crop.replace('_', ' ')} (n={n})"
+        for crop, n in zip(top_species["crop_species"], top_species["n_validation"])
+    ])
+    ax.set_xlabel("R² score")
+    ax.set_title(f"Top 10 crop species by R² difference from baseline — {model_name}")
+    ax.axvline(0, color="#333333", linewidth=0.8)
+    ax.grid(axis="x", alpha=0.25)
+    ax.legend(loc="lower left")
+    ax.invert_yaxis()
+    fig.tight_layout()
+    save_figure(fig, f"07b_largest_r2_difference_{model_name.replace(' ', '_')}.png")
 
 
 def plot_observations_per_year(yield_data: pd.DataFrame) -> None:
@@ -855,6 +946,7 @@ def main() -> None:
     plot_suitability_heatmap(suitability, districts)
     plot_residuals(oof_predictions)
     plot_top_species_r2_vs_baseline(oof_predictions, "Extra Trees Regressor")
+    plot_species_largest_r2_difference(oof_predictions, "Extra Trees Regressor")
     plot_soil_raster_heatmaps()
     plot_soil_district_heatmaps()
     plot_climate_beeswarm()

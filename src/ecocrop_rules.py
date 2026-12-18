@@ -11,12 +11,14 @@ CLEANED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
 
 # Initial weights: these are configurable starting assumptions,
 # not validated agronomic weights.
+# Climate and soil each get half the weight: climate split equally between
+# temperature and rainfall, soil split equally between pH, fertility and salinity.
 DEFAULT_WEIGHTS = {
-    "temperature": 0.30,
-    "rainfall": 0.30,
-    "ph": 0.20,
-    "fertility": 0.10,
-    "salinity": 0.10,
+    "temperature": 0.25,
+    "rainfall": 0.25,
+    "ph": 0.5 / 3,
+    "fertility": 0.5 / 3,
+    "salinity": 0.5 / 3,
 }
 
 
