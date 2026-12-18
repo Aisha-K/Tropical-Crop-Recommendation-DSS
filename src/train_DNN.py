@@ -25,9 +25,11 @@ Inputs
   (districts sharing a border; island districts linked to nearest centroids),
   used by the graph-attention models.
 
-* History (``--no-history`` to disable): past-yield features built per fold by
-  ``add_history_features`` -- leave-one-year-out crop / crop x state /
-  crop x district mean yields and the previous season's district-crop yield.
+* History (``--no-history`` to disable): past-yield features built per fold
+  with the same function as ``train.py`` (``feature.add_past_yield_history``)
+  -- 3-year mean district-crop yield, that mean relative to the national
+  yield, and the previous year's district-crop yield. Only earlier years are
+  used.
 
 Target: yield in tonnes per hectare, standardised for training (``--target
 log`` trains on log1p(yield) instead), clipped at 0 for scoring.
@@ -61,10 +63,11 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from feature import load_yield_data_features
+from feature import PAST_YIELD_FEATURES, load_yield_data_features
 from train import (
     MODEL_DATA_DIR,
     PROJECT_ROOT,
+    add_fold_past_yield_features,
     create_models,
     mean_normalized_rmse,
     predict_crop_mean_baseline,
@@ -188,63 +191,22 @@ def build_district_graph(
     return DistrictGraph(names, adjacency, centroid_array)
 
 
-HISTORY_KEYS = {
-    "hist_crop": ["crop_species"],
-    "hist_crop_state": ["crop_species", "state"],
-    "hist_crop_district": ["crop_species", "district"],
-}
-HISTORY_FEATURES = list(HISTORY_KEYS) + ["hist_crop_district_n", "lag1_yield", "lag1_vs_hist"]
+HISTORY_FEATURES = PAST_YIELD_FEATURES
 
 
 def add_history_features(
-    train: pd.DataFrame, target: pd.DataFrame, smoothing: float = 3.0
+    train: pd.DataFrame, target: pd.DataFrame
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Add past-yield features using only ``train`` rows, without target leakage.
+    """Add past-yield features exactly as ``train.py`` does, for one fold.
 
-    * ``hist_*``: mean yield of the crop / crop×state / crop×district group,
-      shrunk towards the coarser group's mean. For ``train`` rows it is a
-      leave-one-year-out mean (the row's own year is excluded), so the model
-      never sees an encoding that contains its own target; for ``target``
-      rows it uses all training years.
-    * ``lag1_yield``: the same district-crop's yield in the previous year, if
-      that year is in ``train`` (for the validation year this is the last
-      training season, which is known at forecast time).
+    Uses ``train.add_fold_past_yield_features`` (``feature.add_past_yield_history``):
+    every row only sees yields from the 3 years before its own year, so no
+    row uses later years. ``target`` rows' yield, production and planted
+    area are blanked first, so history comes from ``train`` rows only.
     """
-    train, target = train.copy(), target.copy()
-    years = train.groupby("year")["yield"].agg(["sum", "count"])
-    prior_train = (years["sum"].sum() - train["year"].map(years["sum"])) / (
-        years["count"].sum() - train["year"].map(years["count"])
-    )
-    prior_target = pd.Series(train["yield"].mean(), index=target.index)
-
-    for name, keys in HISTORY_KEYS.items():
-        by_year = train.groupby(keys + ["year"])["yield"].agg(["sum", "count"])
-        total = by_year.groupby(level=keys).sum()
-        # train rows: leave the row's own year out
-        row_year = pd.MultiIndex.from_frame(train[keys + ["year"]])
-        row_key = pd.MultiIndex.from_frame(train[keys]) if len(keys) > 1 else pd.Index(train[keys[0]])
-        own = by_year.reindex(row_year).to_numpy()
-        tot = total.reindex(row_key).to_numpy()
-        loo_sum, loo_count = tot[:, 0] - own[:, 0], tot[:, 1] - own[:, 1]
-        train[name] = (loo_sum + smoothing * prior_train.to_numpy()) / (loo_count + smoothing)
-        # target rows: all training years
-        target_key = pd.MultiIndex.from_frame(target[keys]) if len(keys) > 1 else pd.Index(target[keys[0]])
-        tgt = total.reindex(target_key).fillna(0).to_numpy()
-        target[name] = (tgt[:, 0] + smoothing * prior_target.to_numpy()) / (tgt[:, 1] + smoothing)
-        if name == "hist_crop_district":
-            train[f"{name}_n"] = loo_count
-            target[f"{name}_n"] = tgt[:, 1]
-        # the next, finer group shrinks towards this one
-        prior_train, prior_target = train[name], target[name]
-
-    last = train.groupby(["crop_species", "district", "year"])["yield"].mean()
-    for frame in (train, target):
-        key = pd.MultiIndex.from_arrays(
-            [frame["crop_species"], frame["district"], frame["year"] - 1]
-        )
-        frame["lag1_yield"] = last.reindex(key).to_numpy()
-        frame["lag1_vs_hist"] = frame["lag1_yield"] - frame["hist_crop_district"]
-    return train, target
+    years = pd.concat([train["year"], target["year"]])
+    source = pd.concat([train, target])
+    return add_fold_past_yield_features(train, target, train["yield"], years, source)
 
 
 class TabularPreprocessor:

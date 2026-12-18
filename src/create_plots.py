@@ -549,6 +549,103 @@ def plot_area_and_production_by_year(
     save_figure(fig, "12_area_and_production_by_year.png")
 
 
+def plot_yield_data_area_and_production_by_year(yield_data: pd.DataFrame) -> None:
+    """Planted area and production per year from the yield dataset.
+
+    Uses ``yield_with_climate_cleaned.csv`` (the rows the models train on),
+    unlike ``plot_area_and_production_by_year`` which uses the raw files.
+    Both are stacked by crop type.
+    """
+    data = yield_data[["year", "crop_type", "planted_area", "production"]].copy()
+    data["year"] = pd.to_numeric(data["year"], errors="coerce")
+    for column in ("planted_area", "production"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.dropna(subset=["year"])
+    data["year"] = data["year"].astype(int)
+
+    totals = {
+        column: data.groupby(["year", "crop_type"])[column].sum()
+        .unstack("crop_type", fill_value=0) / 1000
+        for column in ("planted_area", "production")
+    }
+
+    crop_types = sorted(set().union(*(frame.columns for frame in totals.values())))
+    palette = dict(zip(crop_types, CATEGORY_COLORS))
+    panels = [
+        ("planted_area", "Planted area (thousand ha)"),
+        ("production", "Production (thousand tonnes)"),
+    ]
+
+    fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
+    for ax, (column, label) in zip(axes, panels):
+        frame = totals[column].reindex(columns=crop_types, fill_value=0)
+        x = frame.index.astype(str)
+        bottom = np.zeros(len(frame))
+        for crop_type in crop_types:
+            ax.bar(x, frame[crop_type], bottom=bottom, width=0.65,
+                   color=palette[crop_type], edgecolor="white", linewidth=0.5,
+                   label=crop_type.replace("_", " "))
+            bottom += frame[crop_type].to_numpy()
+        ax.set_title(label.split(" (")[0] + " by year")
+        ax.set_xlabel("Year")
+        ax.set_ylabel(label)
+        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda value, _: f"{value:,.0f}"))
+        ax.grid(axis="y", alpha=0.25)
+
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles[::-1], labels[::-1], title="Crop type", loc="center left",
+               bbox_to_anchor=(1.0, 0.5))
+    fig.suptitle("Planted area and production in the modelling dataset "
+                 "(yield_with_climate_cleaned.csv)")
+    fig.tight_layout()
+    save_figure(fig, "13_yield_data_area_production_by_year.png")
+
+
+def plot_national_yield_by_crop_type(yield_data: pd.DataFrame) -> None:
+    """National yield per year for each crop type, from the yield dataset.
+
+    National yield is total production / total planted area across all
+    districts and crops of that type, the same ratio
+    ``predict.load_national_mean_yields`` uses per crop. All crop types share
+    one chart, one line each.
+    """
+    data = yield_data[["year", "crop_type", "planted_area", "production"]].copy()
+    data["year"] = pd.to_numeric(data["year"], errors="coerce")
+    for column in ("planted_area", "production"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.dropna(subset=["year", "crop_type"])
+    data["year"] = data["year"].astype(int)
+
+    totals = data.groupby(["crop_type", "year"])[["production", "planted_area"]].sum(min_count=1)
+    national_yield = totals["production"].div(
+        totals["planted_area"].where(totals["planted_area"].gt(0))
+    ).unstack("crop_type")
+
+    # same colour per crop type as the stacked area/production plots
+    palette = dict(zip(sorted(national_yield.columns), CATEGORY_COLORS))
+    # legend order: highest latest yield first
+    crop_types = national_yield.ffill().iloc[-1].sort_values(ascending=False).index
+
+    fig, ax = plt.subplots(figsize=(11, 6))
+    x = national_yield.index.astype(str)
+    for crop_type in crop_types:
+        values = national_yield[crop_type]
+        ax.plot(x, values.to_numpy(), color=palette[crop_type], marker="o",
+                markersize=5, linewidth=2, label=crop_type.replace("_", " "))
+        last_year, last_value = values.dropna().index[-1], values.dropna().iloc[-1]
+        ax.annotate(f"{last_value:.1f}", (str(last_year), last_value),
+                    textcoords="offset points", xytext=(8, 0), va="center",
+                    fontsize=9, color=palette[crop_type])
+    ax.set_title("National yield by crop type (total production / total planted area)")
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Yield (t/ha)")
+    ax.set_ylim(bottom=0)
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(title="Crop type", loc="center left", bbox_to_anchor=(1.04, 0.5))
+    fig.tight_layout()
+    save_figure(fig, "14_national_yield_by_crop_type.png")
+
+
 def _geometry_polygons(geometry: dict) -> list[list]:
     """Return a GeoJSON Polygon/MultiPolygon as a list of polygons (lists of rings)."""
     if geometry["type"] == "Polygon":
@@ -763,6 +860,8 @@ def main() -> None:
     plot_climate_beeswarm()
     plot_observations_per_year(yield_data)
     plot_area_and_production_by_year()
+    plot_yield_data_area_and_production_by_year(yield_data)
+    plot_national_yield_by_crop_type(yield_data)
 
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
