@@ -27,9 +27,6 @@ Inputs
 
 * History (``--no-history`` to disable): past-yield features built per fold
   with the same function as ``train.py`` (``feature.add_past_yield_history``)
-  -- 3-year mean district-crop yield, that mean relative to the national
-  yield, and the previous year's district-crop yield. Only earlier years are
-  used.
 
 Target: yield in tonnes per hectare, standardised for training (``--target
 log`` trains on log1p(yield) instead), clipped at 0 for scoring.

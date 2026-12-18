@@ -17,7 +17,7 @@ ANNUAL_PRICE_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed
 # yield records; past-yield history features are built from these in get_history_features
 YIELD_DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "yield_with_climate_cleaned.csv"
 # columns add_past_yield_history and add_shrunk_cell_mean need
-HISTORY_SOURCE_COLUMNS = ["state", "district", "crop_species", "year", "yield", "production", "planted_area"]
+HISTORY_SOURCE_COLUMNS = ["state", "district", "crop_species", "year", "yield"]
 HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 #WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
 DISTRICT_LAT_LONG_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "district_lat_long_cleaned.csv"
@@ -81,8 +81,6 @@ def get_history_features(crop_species: pd.Series, state: str, district: str) -> 
         "crop_species": crop_species.astype(str).to_numpy(),
         "year": prediction_year,
         "yield": np.nan,
-        "production": np.nan,
-        "planted_area": np.nan,
     })
     combined = pd.concat([history, new_rows], ignore_index=True)
     features = add_past_yield_history(combined, verbose=False)
@@ -206,12 +204,12 @@ def predict_yield_MY(crops: pd.DataFrame, state: str, district: str, weather_fea
     return results
 
 
-def predict_yield_adv(crops, weather_features, soil_features):
+def predict_yield_adv(crops, weather_features, soil_features, latitude, longitude):
     """
     Uses the advanced model requiring full soil and weather data
-    Does not need geography data
     Weather data: avg_temp_max, avg_temp_min, rain_mean
     Soil data: pH, soc, cec, nitrogen, clay
+    Location: latitude, longitude of the farm
     """
     eco_columns = ["crop_species", "ScientificName", "TOPMN", "TOPMX", "PHOPMN", "PHOPMX", "CAT"]
     eco_data = load_eco_suitability_data().drop_duplicates("crop_species")
@@ -230,13 +228,16 @@ def predict_yield_adv(crops, weather_features, soil_features):
     crop_data["diff_from_maxtmp"] = crop_data["TOPMX"] - crop_data["avg_temp_max"]
     crop_data["diff_from_mintmp"] = crop_data["avg_temp_min"] - crop_data["TOPMN"]
     optimal_ph = (crop_data["PHOPMN"] + crop_data["PHOPMX"]) / 2
-    crop_data["ph_diff"] = (soil_features["pH"] * 10 - optimal_ph).abs()
+    # same as training: abs(pH/10 - optimal), with training pH stored x10
+    crop_data["ph_diff"] = (soil_features["pH"] - optimal_ph).abs()
     crop_data["state"] = "unknown"
+    crop_data["latitude"] = latitude
+    crop_data["longitude"] = longitude
 
     features = [
         "crop_species", "state", "crop_type", "temperature_range", "avg_temp_max",
         "avg_temp_min", "diff_from_maxtmp", "diff_from_mintmp", "ph_diff", "pH",
-        "soc", "cec", "nitrogen", "clay", "rain_mean",
+        "soc", "cec", "nitrogen", "clay", "rain_mean", "latitude", "longitude",
     ]
     crop_data["predicted_yield"] = np.maximum(load_advanced_yield_model().predict(crop_data[features]), 0)
     # Keep the EcoCrop-selected candidate set intact for combined scoring later.
@@ -441,7 +442,9 @@ def combined_dss_adv(
     top_suitable = rank_crops(load_eco_suitability_data(), suitability_inputs)
     top_suitable["crop_species"] = top_suitable["crop_name"]
 
-    yield_predictions = predict_yield_adv(top_suitable, weather_features, soil_features)
+    yield_predictions = predict_yield_adv(
+        top_suitable, weather_features, soil_features, latitude, longitude
+    )
     yield_predictions = yield_predictions.merge(
         top_suitable[["crop_species", "overall_score"]],
         on="crop_species",

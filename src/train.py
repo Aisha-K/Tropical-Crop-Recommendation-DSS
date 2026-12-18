@@ -35,7 +35,7 @@ from lightgbm import LGBMRegressor
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_DATA_DIR = PROJECT_ROOT / "data" / "model"
 # Columns add_past_yield_history and add_shrunk_cell_mean need, in addition to year and yield.
-PAST_YIELD_SOURCE_COLUMNS = ["district", "state", "crop_species", "production", "planted_area"]
+PAST_YIELD_SOURCE_COLUMNS = ["district", "state", "crop_species"]
 # Every column add_fold_past_yield_features adds to a fold.
 FOLD_HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 
@@ -57,15 +57,14 @@ def add_full_history_features(X, y, years, past_yield_data):
 def add_fold_past_yield_features(X_train, X_validation, y_train, years, past_yield_data):
     """Add past-yield history and the shrunk crop-district mean to one temporal fold.
 
-    Both are built only from the fold's training rows: validation-year yield,
-    production and planted area are blanked before calculating, so no
-    validation information reaches either partition.
+    Both are built only from the fold's training rows: validation-year yield
+    is blanked before calculating, so no validation information reaches
+    either partition.
     """
     rows = X_train.index.append(X_validation.index)
     frame = past_yield_data.loc[rows, PAST_YIELD_SOURCE_COLUMNS].copy()
     frame["year"] = years.loc[rows]
     frame["yield"] = y_train.reindex(rows)  # NaN for validation rows
-    frame.loc[X_validation.index, ["production", "planted_area"]] = np.nan
 
     history = add_past_yield_history(frame, verbose=False)
     history = add_shrunk_cell_mean(history, verbose=False)[FOLD_HISTORY_FEATURES]
@@ -763,7 +762,7 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
     """Evaluate models with four expanding-window, year-based validation folds.
 
     If ``past_yield_data`` is supplied (a frame indexed like ``X`` with
-    district, state, crop_species, production and planted_area), past-yield
+    district, state and crop_species), past-yield
     history and shrunk crop-district mean features are calculated within each
     fold and added to X.
     """

@@ -15,6 +15,16 @@ from predict import combined_dss_adv
 
 
 st.set_page_config(page_title="General model | Cropwise", page_icon="🧪", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    [data-testid="stMetric"] { background: #f5f7fa; border: 1px solid #e0e0e0;
+      padding: 1rem; border-radius: 14px; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 st.title("🧪 Cropwise: Tropical Model")
 st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield."
            "Fertilization is assumed.")
@@ -88,6 +98,10 @@ if results is not None:
     lat, lon = st.session_state.get("advanced_coordinates", (latitude, longitude))
     st.subheader("Top 10 crops by composite score")
     st.caption(f"Coordinates entered: {lat:.4f}, {lon:.4f}")
+    metric_cols = st.columns(2)
+    best = results.iloc[0]
+    metric_cols[0].metric("Top crop", str(best["crop_species"]).replace("_", " ").title())
+    metric_cols[1].metric("Estimated yield", f"{best['predicted_yield_t_ha']:.2f} t/ha")
     display_results = results.rename(columns={
         "crop_species": "Crop",
         "ScientificName": "Scientific name",
