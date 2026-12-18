@@ -98,35 +98,42 @@ def print_crop_specific_results(results, y_train, X_train):
     )
 
 def predict_crop_mean_baseline(X_train, y_train, X_test):
-    """Predict using crop-state means when state is available, else crop means."""
+    """Predict each row's yield as the mean of its group in the training data.
+
+    Uses the most specific group the inputs allow, falling back when a
+    group has no training rows:
+    crop-district mean (if ``district`` is given) -> crop-state mean
+    (if ``state`` is given) -> crop mean -> overall training mean.
+    """
 
     train_yields = np.asarray(y_train).ravel()
-
-    has_state = "state" in X_train.columns and "state" in X_test.columns
     train_data = pd.DataFrame({
         "crop_species": X_train["crop_species"].to_numpy(),
         "yield": train_yields,
     })
-    crop_means = train_data.groupby(
-        "crop_species", dropna=False
-    )["yield"].mean()
 
-    if has_state:
-        train_data["state"] = X_train["state"].to_numpy()
-        crop_state_means = train_data.groupby(
-            ["crop_species", "state"], dropna=False
-        )["yield"].mean()
-        test_keys = pd.MultiIndex.from_frame(
-            X_test[["crop_species", "state"]]
-        )
-        predictions = pd.Series(
-            crop_state_means.reindex(test_keys).to_numpy(),
-            index=X_test.index
-        )
-    else:
-        predictions = X_test["crop_species"].map(crop_means).astype(float)
+    # most specific grouping first
+    group_levels = [
+        ["crop_species", location]
+        for location in ("district", "state")
+        if location in X_train.columns and location in X_test.columns
+    ]
+    group_levels.append(["crop_species"])
 
-    predictions = predictions.fillna(X_test["crop_species"].map(crop_means))
+    predictions = pd.Series(np.nan, index=X_test.index, dtype=float)
+    for keys in group_levels:
+        for column in keys[1:]:
+            train_data[column] = X_train[column].to_numpy()
+        group_means = train_data.groupby(keys, dropna=False)["yield"].mean()
+        if len(keys) == 1:
+            level_predictions = X_test[keys[0]].map(group_means).astype(float)
+        else:
+            test_keys = pd.MultiIndex.from_frame(X_test[keys])
+            level_predictions = pd.Series(
+                group_means.reindex(test_keys).to_numpy(), index=X_test.index
+            )
+        predictions = predictions.fillna(level_predictions)
+
     predictions = predictions.fillna(train_yields.mean())
 
     return predictions.to_numpy()
@@ -549,7 +556,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     )
 
     models = { #scores for without historical yield 
-        "Ensemble": ensemble, #0.57, 
+        #"Ensemble": ensemble, #0.57, 
         #"Ensemble Stacking": ensemble_stacking,
         #"Linear Regression": linear_model,
         #"Ridge Regression": ridge_model,
@@ -1013,8 +1020,8 @@ def main() -> None:
         #"rain_days",
         #"heavy_rain_days",
         #"xtrm_rain_days",
-        #"latitude",
-        #"longitude",
+        "latitude",
+        "longitude",
         "ph_diff", 
         "pH",
         "soc",
