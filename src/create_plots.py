@@ -44,7 +44,8 @@ if str(SRC_DIR) not in sys.path:
 from ecocrop_rules import rank_crops
 from feature import load_yield_data_features
 from fetch_soil_data import DISTRICT_MAP_FILE, SOIL_DATA_FILES, load_districts
-from predict import ADV_MODEL_PATH, GEO_MODEL_PATH
+from predict import (ADV_MODEL_PATH, GEO_MODEL_PATH, load_annual_average_price_data,
+                     predict_yield_MY)
 from train import (predict_crop_mean_baseline, print_temporal_species_results,
                    add_fold_past_yield_features, FOLD_HISTORY_FEATURES,
                    PAST_YIELD_SOURCE_COLUMNS)
@@ -931,6 +932,64 @@ def plot_climate_beeswarm(
         save_figure(fig, "10_climate_beeswarm.png")
 
 
+def plot_district_revenue(
+    yield_data: pd.DataFrame, state: str = "Perak", district: str = "Kinta"
+) -> None:
+    """Estimated revenue per hectare for every crop with a FAMA price, in one district.
+
+    Revenue = FAMA 2026 annual average price (RM/kg) x predicted yield (t/ha) x 1000,
+    as in predict.rank_by_suitability_and_revenue with a farm size of 1 ha.
+    Bars are shaded by how much yield history the prediction can draw on.
+    """
+    prices = (
+        load_annual_average_price_data()[["crop_species", "annual_average_price"]]
+        .drop_duplicates("crop_species")
+        .rename(columns={"annual_average_price": "price_myr_per_kg"})
+    )
+    predicted = predict_yield_MY(prices[["crop_species"]], state, district, {})
+    revenue = prices.merge(predicted, on="crop_species")
+    revenue["revenue_rm_per_ha"] = (
+        revenue["price_myr_per_kg"] * revenue["predicted_yield"] * 1000
+    )
+
+    grown_here = set(yield_data.loc[yield_data["district"] == district, "crop_species"])
+    revenue["history"] = np.where(
+        revenue["crop_species"].isin(grown_here), "district", "elsewhere"
+    )
+    revenue = revenue.sort_values("revenue_rm_per_ha").reset_index(drop=True)
+    labels = revenue["crop_species"].str.replace("_", " ").str.capitalize()
+    positions = np.arange(len(revenue))
+
+    styles = {
+        "district": {"color": PLOT_COLOR,
+                     "label": f"Grown in {district} (2017–2024)"},
+        "elsewhere": {"color": NEUTRAL_COLOR,
+                      "label": f"Not grown in {district}; predicted from state or national data"},
+    }
+    fig, ax = plt.subplots(figsize=(8.5, 7))
+    for key, style in styles.items():
+        rows = revenue["history"].eq(key)
+        if not rows.any():
+            continue
+        ax.barh(
+            positions[rows], revenue.loc[rows, "revenue_rm_per_ha"], height=0.7,
+            color=style["color"], label=style["label"],
+        )
+    ax.set_yticks(positions, labels)
+    ax.set_title(f"Estimated annual revenue per hectare: {district}, {state}")
+    ax.set_xlabel("Estimated revenue (RM per hectare)")
+    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda value, _: f"{value:,.0f}"))
+    ax.grid(axis="x", alpha=0.25)
+    ax.legend(loc="lower right")
+    fig.text(0.01, 0.005, "Revenue = FAMA 2026 annual average price × predicted yield. "
+             "Production costs are not included.", fontsize=8.5, color="#555555")
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    save_figure(fig, "16_district_revenue.png")
+    print(revenue[["crop_species", "price_myr_per_kg", "predicted_yield",
+                   "revenue_rm_per_ha", "history"]].sort_values(
+                       "revenue_rm_per_ha", ascending=False).to_string(index=False))
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     yield_data, ecocrop_data = load_analysis_data()
@@ -954,6 +1013,7 @@ def main() -> None:
     plot_area_and_production_by_year()
     plot_yield_data_area_and_production_by_year(yield_data)
     plot_national_yield_by_crop_type(yield_data)
+    plot_district_revenue(yield_data)
 
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH

@@ -188,6 +188,7 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
                     'starfruit': 'star fruit', # Averrhoa carambola
                     'lime': 'key lime', # limau nipis, Citrus aurantifolia
                     'calamondin_lime': 'calamondin', # limau kasturi, see proper_match
+                    'mustard': 'mustard greens', # sawi, Brassica juncea (not black mustard)
                     }
 
     normalized_aliases = {
