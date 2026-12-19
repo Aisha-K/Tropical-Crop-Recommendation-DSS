@@ -13,7 +13,7 @@ ADV_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "final
 GEO_MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "model" / "final_MY.pkl"
 SUITABILITY_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "ecocrop_matched_cleaned.csv"
 PRICE_DF_PATH =Path(__file__).resolve().parents[1] / "data" / "processed" / "price_cleaned.csv"
-ANNUAL_PRICE_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "commodity_prices_2026_annual_average.csv"
+ANNUAL_PRICE_DF_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "commodity_prices_2026_annual_average_cleaned.csv"
 # yield records; past-yield history features are built from these in get_history_features
 YIELD_DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "yield_with_climate_cleaned.csv"
 # columns add_past_yield_history and add_shrunk_cell_mean need

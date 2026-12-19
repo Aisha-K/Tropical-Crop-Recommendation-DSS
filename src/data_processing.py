@@ -13,6 +13,8 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 CLEANED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
+# FAMA annual averages written by fetch_price_data.py
+ANNUAL_PRICE_NAME = "commodity_prices_2026_annual_average"
 DATA_FILES = {
     "ecocrop": (RAW_DATA_DIR / "EcoCrop_DB.csv", None),
     "district_crop_area": (RAW_DATA_DIR / "crops_district_area.csv", "planted_area"),
@@ -151,6 +153,20 @@ def get_price_data() -> pd.DataFrame:
 
     return price_df
 
+def get_annual_price_data(yield_df: pd.DataFrame) -> pd.DataFrame:
+    """Read the FAMA annual averages, keeping only crops in the final yield data.
+
+    ``yield_df`` is the yield data after EcoCrop matching and cleaning, so every
+    crop kept here has both EcoCrop requirements and yield records.
+    fetch_price_data.py filters on all OpenDOSM crop names, which includes crops
+    with no EcoCrop match.
+    """
+    price_df = pd.read_csv(CLEANED_DATA_DIR / f"{ANNUAL_PRICE_NAME}.csv")
+    keep = price_df["crop_species"].isin(yield_df["crop_species"])
+    print(f"Removed {(~keep).sum()} FAMA crops without EcoCrop/yield data: "
+          f"{sorted(price_df.loc[~keep, 'crop_species'])}")
+    return price_df[keep].reset_index(drop=True)
+
 def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFrame) -> pd.DataFrame:
     """Left-join crop counts to EcoCrop rows matched through COMNAME."""
     
@@ -169,6 +185,9 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
                     'dokong': 'Lansium aqueum (Jack) Jacks',
                     'yellow_sugar_cane': 'sugarcane',
                     'cempedak': 'jackfruit',
+                    'starfruit': 'star fruit', # Averrhoa carambola
+                    'lime': 'key lime', # limau nipis, Citrus aurantifolia
+                    'calamondin_lime': 'calamondin', # limau kasturi, see proper_match
                     }
 
     normalized_aliases = {
@@ -226,7 +245,8 @@ def match_ecocrop_to_crops(ecocrop_df: pd.DataFrame, crop_type_counts: pd.DataFr
         "pumpkin":["Cucurbita moschata"],
         "radish":["Raphanus sativus"],
         "chinese_cabbage":["Brassica chinensis"],
-        "celery":["Apium graveolens var. dulce"]
+        "celery":["Apium graveolens var. dulce"],
+        "calamondin_lime":["Citrofortunella x microcarpa"], # limau kasturi
 
     }
    
@@ -518,6 +538,9 @@ def main() -> None:
     
     summarize_dataset("Yield with climate and soil data", new_yield_df)
     dataframes.append(("yield_with_climate", new_yield_df))
+
+    # FAMA prices used for revenue, limited to crops the DSS can score and predict
+    dataframes.append((ANNUAL_PRICE_NAME, get_annual_price_data(new_yield_df)))
 
     ###----- OUTPUT final files
     for name, data in dataframes:

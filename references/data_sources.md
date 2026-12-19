@@ -27,7 +27,7 @@ Duplicates were removed first, then missing values, then certain rows excluded
 
 | Value | Area DF | Production DF | Ecocrop | Harga DF | 
 |---|---|---|---|---|
-|Number of records used| ~30k | ~30k | 63 | 18 | |
+|Number of records used| ~30k | ~30k | 66 | 18 | |
 |Duplicate records| 0 | 0 | 0 | | |
 |Zero/missing values excluded| 58284 (area) | 59,645 (prod)| | |
 |Known limitations or caveats| Data aggregated to year and district | same as area | Limited tropical crops | Limited num of crops | |
@@ -66,7 +66,7 @@ Description: The set of crops the DSS considers for recommendation by making yie
 
 Processing Information: The final list of crop species is achieved by intersecting crops with yield (production/area) information from OpenDOSM (132 unique crops) with ecocrop. Four were manually dropped for other reason. 
 
-Values: 63 remain - banana, durian, cucumber, brinjal, rambutan, pineapple, mustard, sweet_corn, water_spinach, coconut, jackfruit, cempedak, angled_loofah, bitter_gourd, papaya, mango, watermelon, mangosteen, pumpkin, guava, cassava, bottle_gourd, yellow_sugar_cane, langsat, sweet_orange, lemon_grass, ginger, sweet_potato, pomelo, french_bean, duku, ciku, lettuce, dragon_fruit, chinese_chives, turmeric, wax_gourd, spring_onion, coffee, tomato, pulasan, snake_gourd, sago, radish, cabbage, betel_vine, celery, pegaga, roselle, black_pepper, fragrant_lemon_grass, napier_grass, misai_kucing, cekur, chinese_cabbage, winged_yam, great_morinda, tea, asam_jawa, areca_nut, nipa_palm, nutmeg, yam
+Values: 66 remain - banana, durian, cucumber, brinjal, rambutan, pineapple, mustard, sweet_corn, water_spinach, coconut, jackfruit, cempedak, angled_loofah, bitter_gourd, papaya, mango, watermelon, mangosteen, pumpkin, guava, cassava, bottle_gourd, yellow_sugar_cane, langsat, sweet_orange, lemon_grass, ginger, sweet_potato, pomelo, french_bean, duku, ciku, lettuce, dragon_fruit, chinese_chives, turmeric, wax_gourd, spring_onion, coffee, tomato, pulasan, snake_gourd, sago, radish, cabbage, betel_vine, celery, pegaga, roselle, black_pepper, fragrant_lemon_grass, napier_grass, misai_kucing, cekur, chinese_cabbage, winged_yam, great_morinda, tea, asam_jawa, areca_nut, nipa_palm, nutmeg, yam, lime, calamondin lime, starfruit
 
 
 #### Price
