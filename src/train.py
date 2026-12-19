@@ -1054,7 +1054,7 @@ def main() -> None:
    
     results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features,
                 results_df, feature_importance, temporal_results, temporal_feature_importances,
-                past_yield_data=past_yield_data
+                #past_yield_data=past_yield_data
                 )
 
 

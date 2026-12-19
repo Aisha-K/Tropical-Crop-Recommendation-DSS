@@ -40,15 +40,16 @@ Running the data_processing.py creates the processed datasets. Three key ones ar
 
 | Dataset / file | Input dataset(s) | Role in the DSS | Coverage (years) | Rows | Columns |
 |---|---|---|---|---|---|
-| yield_with_climate_cleaned | Area, production, soil, weather | Yield Prediction | 2017-2024 | 30182 |  |
+| yield_with_climate_cleaned | Area, production, soil, weather | Yield Prediction | 2017-2024 | 31943 |  |
 | ecocrop_matched_cleaned | EcoCrop_DB | Ecological Rules | N/A | 129 |  |
 | commodity_prices_2026_annual_average | DATA HARGA KOMODITI PILIHAN  | Revenue estimation | 2026 | 18 | 5 |
 
 
 ### Key Processing steps:
-- Merging (inner join) area and production files on district and year to calculate yield. Reduces number of rows reduces rows to  43,421
-- Merging with ecocrop dataset (inner join) reduces rows to 30,280
+- Merging (inner join) area and production files on district and year to calculate yield. Reduces number of rows to  43,421
+- Merging with ecocrop dataset (inner join) reduces rows to approx 30k
 - Merging with soil/climate data does not reduce rows
+- Outlier removal
 - Price data is kept seperate
 
 

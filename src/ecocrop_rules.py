@@ -165,6 +165,19 @@ def category_score(value, optimal, tolerated):
     return 0.0
 
 
+def salinity_level(value):
+    """
+    Reduce a salinity label to "low", "medium" or "high".
+
+    EcoCrop stores labels such as "medium (4-10 dS/m)", while the app
+    offers "moderate" and "high", so only the level itself is compared.
+    """
+    if is_missing(value) or not str(value).strip():
+        return None
+    level = str(value).strip().casefold().split()[0]
+    return "medium" if level == "moderate" else level
+
+
 def score_crop(crop, inputs, weights=None):
     """
     Score one crop.
@@ -254,7 +267,9 @@ def score_crop(crop, inputs, weights=None):
     # 5. Salinity category (verify EcoCrop codes first)
     salinity = inputs.get("salinity")
     salinity_score = category_score(
-        salinity, crop.get("SAL"), crop.get("SALR")
+        salinity_level(salinity),
+        salinity_level(crop.get("SAL")),
+        salinity_level(crop.get("SALR")),
     )
 
     if salinity_score is not None:
