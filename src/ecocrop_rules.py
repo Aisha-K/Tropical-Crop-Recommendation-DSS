@@ -138,10 +138,15 @@ def range_score(value, minimum, maximum,
     return 100 * (maximum - value) / (maximum - optimal_max)
 
 
+# Order of the fertility and salinity levels, used to find in-between levels.
+LEVEL_ORDER = {"low": 0, "moderate": 1, "medium": 1, "high": 2}
+
+
 def category_score(value, optimal, tolerated):
     """
     Exact optimal-category match: 100
     Exact tolerated-category match: 60
+    Level between the optimal and tolerated categories: 60
     No match: 0
 
     Only use this after verifying the EcoCrop category definitions.
@@ -161,6 +166,17 @@ def category_score(value, optimal, tolerated):
 
     if is_missing(optimal) and is_missing(tolerated):
         return None
+
+    # e.g. moderate fertility for a crop listed as high optimal, low tolerated.
+    levels = [
+        LEVEL_ORDER.get(str(x).strip().casefold())
+        for x in (value, optimal, tolerated)
+    ]
+    if None not in levels:
+        level, optimal_level, tolerated_level = levels
+        if (min(optimal_level, tolerated_level) < level
+                < max(optimal_level, tolerated_level)):
+            return 60.0
 
     return 0.0
 

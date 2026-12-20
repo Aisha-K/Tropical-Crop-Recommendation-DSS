@@ -257,7 +257,8 @@ def temporal_out_of_fold_predictions(
         baseline = predict_crop_mean_baseline(
             train[base_features], train["yield"], validation[base_features]
         )
-        fold = validation[["crop_species", "year", "yield"]].copy()
+        location = [c for c in ("state", "district") if c in validation.columns]
+        fold = validation[["crop_species", *location, "year", "yield"]].copy()
         fold["predicted_yield"] = predicted
         fold["baseline_pred"] = baseline
         fold["validation_year"] = validation_year
@@ -410,6 +411,101 @@ def plot_ecocrop_vs_yield_score(
     ax.grid(alpha=0.25)
     fig.tight_layout()
     save_figure(fig, "04_ecocrop_score_vs_yield_score.png")
+
+
+def district_climate() -> pd.DataFrame:
+    """Average each district's yearly temperature and rainfall over all years."""
+    weather = pd.read_csv(WEATHER_DATA_PATH)
+    months = [str(month) for month in range(1, 13)]
+    weather["annual_rainfall_mm"] = weather[months].sum(axis=1, min_count=12)
+    return weather.groupby("district", as_index=False).agg(
+        mean_min_temp_c=("avg_temp_min", "mean"),
+        mean_max_temp_c=("avg_temp_max", "mean"),
+        annual_rainfall_mm=("annual_rainfall_mm", "mean"),
+    )
+
+
+def plot_district_ecocrop_vs_yield_score(
+    yield_data: pd.DataFrame,
+    ecocrop_data: pd.DataFrame,
+    oof: pd.DataFrame,
+    fertility: str = "moderate",
+    salinity: str = "moderate",
+) -> pd.DataFrame:
+    """Plot suitability against relative yield, one point per crop and district.
+
+    Suitability uses each district's average soil pH, temperature and annual
+    rainfall, with fertility and salinity held constant. The yield score is the
+    percentile rank of the predicted yield's deviation from the crop's national
+    mean, which puts crops with very different yields on one scale.
+    """
+    environments = district_environment(yield_data).merge(
+        district_climate(), on="district", how="left"
+    )
+    score_frames = []
+    for environment in environments.itertuples(index=False):
+        scores = rank_crops(ecocrop_data, {
+            "soil_ph": environment.soil_ph,
+            "mean_min_temp_c": environment.mean_min_temp_c,
+            "mean_max_temp_c": environment.mean_max_temp_c,
+            "annual_rainfall_mm": environment.annual_rainfall_mm,
+            "fertility": fertility,
+            "salinity": salinity,
+        })
+        score_frames.append(pd.DataFrame({
+            "state": environment.state,
+            "district": environment.district,
+            "crop_species": scores["crop_name"],
+            "ecocrop_score": scores["overall_score"],
+        }))
+    suitability = pd.concat(score_frames, ignore_index=True)
+
+    comparison = oof.groupby(
+        ["state", "district", "crop_species"], as_index=False
+    )["predicted_yield"].mean().merge(
+        suitability, on=["state", "district", "crop_species"], how="inner"
+    )
+    totals = yield_data.groupby("crop_species")[["production", "planted_area"]].sum(min_count=1)
+    national_mean = totals["production"].div(
+        totals["planted_area"].where(totals["planted_area"].gt(0))
+    )
+    reference = comparison["crop_species"].map(national_mean)
+    comparison["relative_yield_deviation_pct"] = (
+        (comparison["predicted_yield"] - reference) / reference.where(reference.gt(0)) * 100
+    )
+    comparison = comparison.dropna(
+        subset=["ecocrop_score", "relative_yield_deviation_pct"]
+    )
+    comparison["yield_score"] = (
+        comparison["relative_yield_deviation_pct"].rank(pct=True) * 100
+    )
+    correlation = comparison["ecocrop_score"].corr(
+        comparison["yield_score"], method="spearman"
+    )
+    print(
+        f"District suitability vs yield score: {len(comparison):,} crop-district points, "
+        f"{comparison[['state', 'district']].drop_duplicates().shape[0]} districts, "
+        f"Spearman correlation {correlation:.2f}"
+    )
+
+    fig, ax = plt.subplots(figsize=(9, 7))
+    ax.scatter(comparison["ecocrop_score"], comparison["yield_score"],
+               s=18, alpha=0.2, color=PLOT_COLOR, edgecolors="none")
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_title(
+        "EcoCrop suitability and relative yield scores by district\n"
+        "(each point represents one crop in one district)"
+    )
+    ax.set_xlabel(
+        "EcoCrop suitability score (0–100)\n"
+        f"District average climate and pH; {fertility} fertility and {salinity} salinity"
+    )
+    ax.set_ylabel("Relative yield score (0–100)")
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    save_figure(fig, "04b_ecocrop_score_vs_yield_score_by_district.png")
+    return comparison
 
 
 def plot_suitability_heatmap(
@@ -1002,6 +1098,7 @@ def main() -> None:
     plot_suitability_by_district(suitability, districts)
     plot_actual_vs_predicted(oof_predictions)
     plot_ecocrop_vs_yield_score(suitability, oof_predictions, yield_data)
+    plot_district_ecocrop_vs_yield_score(yield_data, ecocrop_data, oof_predictions)
     plot_suitability_heatmap(suitability, districts)
     plot_residuals(oof_predictions)
     plot_top_species_r2_vs_baseline(oof_predictions, "Extra Trees Regressor")

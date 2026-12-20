@@ -26,7 +26,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.title("🧪 Cropwise: Tropical Model")
-st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield."
+st.caption("A model for tropical regions, ranking crop options by soil suitability and relative yield. "
            "Fertilization is assumed.")
 
 with st.form("advanced_model_form"):
@@ -107,7 +107,7 @@ if results is not None:
         "ScientificName": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
-        "relative_yield_deviation_pct": "Yield deviation (%)",
+        #"relative_yield_deviation_pct": "Yield deviation (%)",
         "yield_score": "Yield score",
     }).copy()
     display_results["Scientific name"] = display_results["Scientific name"].replace(
@@ -119,14 +119,16 @@ if results is not None:
     display_results["Composite score (0–100)"] = results["composite_score"]
     st.dataframe(
         display_results[[
-            "Crop", "Scientific name", "Eco score", "Yield deviation (%)", "Yield score",
+            "Crop", "Scientific name", "Eco score", 
+            #"Yield deviation (%)", 
+            "Yield score",
             "Composite score (0–100)", "Predicted yield (t/ha)",
         ]],
         use_container_width=True,
         hide_index=True,
         column_config={
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
-            "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
+            #"Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),

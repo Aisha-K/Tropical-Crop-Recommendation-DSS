@@ -44,8 +44,8 @@ def load_locations() -> pd.DataFrame:
 
 
 st.title("🌱 Cropwise: Malaysia Model")
-st.caption("A model for Malaysia, ranking crop options by soil suitability and relative yield."
-           "Fertilization according to local practices is assumed")
+st.caption("A model for Malaysia, ranking crop options by soil suitability and relative yield. "
+           "Fertilization according to local practices is assumed.")
 
 st.subheader("Your farm")
 st.write("Choose your location and farm size to see the ten strongest crop options.")
@@ -125,7 +125,7 @@ if results is not None and not results.empty:
         "scientific_name": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
-        "relative_yield_deviation_pct": "Yield deviation (%)",
+        #"relative_yield_deviation_pct": "Yield deviation (%)",
         "yield_score": "Yield score",
     })
     display["Composite score (0–100)"] = results["composite_score"]
@@ -144,7 +144,9 @@ if results is not None and not results.empty:
     display["Crop"] = display["Crop"].astype(str).str.replace("_", " ", regex=False)
     columns = [
         column for column in [
-            "Crop", "Scientific name", "Eco score", "Yield deviation (%)", "Yield score",
+            "Crop", "Scientific name", "Eco score",
+            #"Yield deviation (%)",
+            "Yield score",
             "Composite score (0–100)", "Predicted yield (t/ha)",
         ] if column in display.columns
     ]
@@ -152,7 +154,7 @@ if results is not None and not results.empty:
         display[columns], use_container_width=True, hide_index=True,
         column_config={
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
-            "Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
+            #"Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
