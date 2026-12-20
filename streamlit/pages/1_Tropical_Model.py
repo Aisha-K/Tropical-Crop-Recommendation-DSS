@@ -107,6 +107,7 @@ if results is not None:
         "ScientificName": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
+        "estimated_yield_tonnes": "Total predicted yield (tonnes)",
         #"relative_yield_deviation_pct": "Yield deviation (%)",
         "yield_score": "Yield score",
     }).copy()
@@ -123,6 +124,7 @@ if results is not None:
             #"Yield deviation (%)", 
             "Yield score",
             "Composite score (0–100)", "Predicted yield (t/ha)",
+            "Total predicted yield (tonnes)",
         ]],
         use_container_width=True,
         hide_index=True,
@@ -132,6 +134,7 @@ if results is not None:
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
+            "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
         },
     )
 

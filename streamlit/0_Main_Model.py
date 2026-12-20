@@ -44,7 +44,7 @@ def load_locations() -> pd.DataFrame:
 
 
 st.title("🌱 Cropwise: Malaysia Model")
-st.caption("A model for Malaysia, ranking crop options by soil suitability and relative yield. "
+st.caption("A model for Malaysia, ranking crop options by climate and soil suitability and relative yield. "
            "Fertilization according to local practices is assumed.")
 
 st.subheader("Your farm")
@@ -90,7 +90,7 @@ submitted = st.button(
 )
 
 if submitted:
-    with st.spinner("Combining district suitability and yield…"):
+    with st.spinner("Fetching district climate and combining suitability and yield…"):
         try:
             soil_features = {
                 "soil_ph": soil_ph,
@@ -102,7 +102,6 @@ if submitted:
                 district,
                 hectares,
                 features_soil=soil_features,
-                features_weather={},
             )
             st.session_state["my_error"] = None
         except Exception as exc:
@@ -125,6 +124,7 @@ if results is not None and not results.empty:
         "scientific_name": "Scientific name",
         "overall_score": "Eco score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
+        "estimated_yield_tonnes": "Total predicted yield (tonnes)",
         #"relative_yield_deviation_pct": "Yield deviation (%)",
         "yield_score": "Yield score",
     })
@@ -148,6 +148,7 @@ if results is not None and not results.empty:
             #"Yield deviation (%)",
             "Yield score",
             "Composite score (0–100)", "Predicted yield (t/ha)",
+            "Total predicted yield (tonnes)",
         ] if column in display.columns
     ]
     st.dataframe(
@@ -158,6 +159,7 @@ if results is not None and not results.empty:
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
+            "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
         },
     )
     st.caption("Composite score is the equal-weight average of EcoCrop suitability and relative yield scores.")

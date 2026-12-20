@@ -110,6 +110,8 @@ def make_climate_api_call_MY(district) -> dict:
     
 
     
+# The first request for a location can take well over 15 s, so results are kept for a day.
+@st.cache_data(ttl="1d", show_spinner=False)
 def make_climate_api_call(lat, long):
     """Fetch and summarize one year of daily climate-model data for a location."""
     url = "https://climate-api.open-meteo.com/v1/climate"
@@ -132,7 +134,7 @@ def make_climate_api_call(lat, long):
         "please enter forecast data for the region manually"
     )
     try:
-        response = requests.get(url, params=params, timeout=30)
+        response = requests.get(url, params=params, timeout=90)
         response.raise_for_status()
         payload = response.json()
         model_responses = payload if isinstance(payload, list) else [payload]
@@ -276,12 +278,19 @@ def score_relative_yield_deviation(deviation: float) -> float:
         return 100
 
 
-def rank_by_suitability_and_yield(yield_df: pd.DataFrame) -> pd.DataFrame:
-    """Rank predicted crops by an equal blend of EcoCrop and relative yield."""
+def rank_by_suitability_and_yield(
+    yield_df: pd.DataFrame,
+    hectares: float,
+) -> pd.DataFrame:
+    """Rank predicted crops by an equal blend of EcoCrop and relative yield.
+
+    ``hectares`` only sets the farm's total predicted yield, not the ranking.
+    """
     ranked = yield_df.copy()
     ranked["predicted_yield_t_ha"] = pd.to_numeric(
         ranked["predicted_yield"], errors="coerce"
     )
+    ranked["estimated_yield_tonnes"] = ranked["predicted_yield_t_ha"] * hectares
     national_means = load_national_mean_yields()
     ranked["national_mean_yield_t_ha"] = ranked["crop_species"].map(national_means)
     ranked["relative_yield_deviation_pct"] = calculate_relative_yield_deviation(
@@ -394,7 +403,7 @@ def combined_dss_MY(state, district, hectares, features_soil=None, features_weat
         district, features_soil, features_weather
     )
     yields = predict_yield_MY(ranked_crops, state, district, features_weather)
-    return rank_by_suitability_and_yield(yields)
+    return rank_by_suitability_and_yield(yields, hectares)
 
 
 def combined_price_dss_MY(
@@ -450,7 +459,7 @@ def combined_dss_adv(
         on="crop_species",
         how="left",
     )
-    return rank_by_suitability_and_yield(yield_predictions)
+    return rank_by_suitability_and_yield(yield_predictions, hectares)
 
 def main():
  #user inputs  to test

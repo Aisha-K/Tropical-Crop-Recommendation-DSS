@@ -89,7 +89,7 @@ submitted = st.button(
 )
 
 if submitted:
-    with st.spinner("Calculating suitability, yield, and estimated revenue…"):
+    with st.spinner("Fetching district climate and calculating suitability, yield, and estimated revenue…"):
         try:
             soil_features = {
                 "soil_ph": soil_ph,
@@ -101,7 +101,6 @@ if submitted:
                 district,
                 hectares,
                 features_soil=soil_features,
-                features_weather={},
             )
             st.session_state["price_ranking_error"] = None
         except Exception as exc:
@@ -134,7 +133,7 @@ if results is not None and not results.empty:
         "overall_score": "Eco score",
         "revenue_score": "Revenue score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
-        "estimated_yield_tonnes": "Farm yield (tonnes)",
+        "estimated_yield_tonnes": "Total predicted yield (tonnes)",
         "price_myr_per_kg": "FAMA annual average price (RM/kg)",
         "estimated_revenue_rm": "Estimated revenue (RM)",
     }).copy()
@@ -143,8 +142,8 @@ if results is not None and not results.empty:
     columns = [
         "Crop", "Scientific name", "Eco score", "Revenue score",
         "Composite score (0–100)", "Predicted yield (t/ha)",
-        "Farm yield (tonnes)", "FAMA annual average price (RM/kg)",
-        "Estimated revenue (RM)",
+        "FAMA annual average price (RM/kg)", "Estimated revenue (RM)",
+        "Total predicted yield (tonnes)",
     ]
     st.dataframe(
         display[columns],
@@ -155,7 +154,7 @@ if results is not None and not results.empty:
             "Revenue score": st.column_config.NumberColumn(format="%.1f"),
             "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
-            "Farm yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
+            "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
             "FAMA annual average price (RM/kg)": st.column_config.NumberColumn(format="RM %.1f"),
             "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
