@@ -90,6 +90,7 @@ TEMPORAL_FOLDS = (
 MODEL_FEATURES = ["crop_species", "crop_type", "district", "state"]
 
 WEATHER_DATA_PATH = PROCESSED_DIR / "weather_df_api_2016_2024_cleaned.csv"
+FEATURE_IMPORTANCE_PATH = PROJECT_ROOT / "data" / "model" / "temporal_feature_importance_4fold.csv"
 AREA_DATA_PATH = RAW_DIR / "crops_district_area.csv"
 PRODUCTION_DATA_PATH = RAW_DIR / "crops_district_production.csv"
 SOIL_CSV_PATH = RAW_DIR / "soil_data.csv"
@@ -1086,6 +1087,43 @@ def plot_district_revenue(
                        "revenue_rm_per_ha", ascending=False).to_string(index=False))
 
 
+def plot_feature_importance(
+    model: str = "Extra Trees Regressor",
+    path: Path = FEATURE_IMPORTANCE_PATH,
+) -> None:
+    """Plot one model's mean feature importance for the Malaysian and tropical models.
+
+    Importances are the means over the four temporal folds written by train.py.
+    The tropical model is stored as "Advanced model" in the CSV.
+    """
+    importance = pd.read_csv(path)
+    importance = importance[importance["Model"] == model]
+    panels = {"Malaysian model": "Malaysian model", "Advanced model": "Tropical model"}
+    missing = set(panels) - set(importance["Evaluation set"])
+    if missing:
+        raise ValueError(f"No {model} importances for: {sorted(missing)}")
+
+    sizes = [importance["Evaluation set"].eq(name).sum() for name in panels]
+    fig, axes = plt.subplots(
+        1, 2, figsize=(13, 0.45 * max(sizes) + 1.8),
+        gridspec_kw={"width_ratios": [1, 1]}, sharex=True,
+    )
+    x_max = importance["importance"].max() * 1.15
+    for ax, (name, title) in zip(axes, panels.items()):
+        panel = importance[importance["Evaluation set"] == name].sort_values("importance")
+        labels = panel["feature"].str.replace("_", " ", regex=False).replace({"ph diff": "pH diff"})
+        bars = ax.barh(labels, panel["importance"], color=PLOT_COLOR, height=0.65)
+        ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=9.5, color="#333333")
+        ax.set_title(title)
+        ax.set_xlabel("Mean feature importance")
+        ax.set_xlim(0, x_max)
+        ax.grid(axis="x", alpha=0.25)
+    axes[0].set_ylabel("Feature")
+    fig.suptitle(f"{model} feature importance (mean over four temporal folds)")
+    fig.tight_layout()
+    save_figure(fig, "17_feature_importance_extra_trees.png")
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     yield_data, ecocrop_data = load_analysis_data()
@@ -1111,6 +1149,7 @@ def main() -> None:
     plot_yield_data_area_and_production_by_year(yield_data)
     plot_national_yield_by_crop_type(yield_data)
     plot_district_revenue(yield_data)
+    plot_feature_importance()
 
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
