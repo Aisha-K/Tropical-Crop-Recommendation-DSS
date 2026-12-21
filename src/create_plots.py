@@ -1124,6 +1124,51 @@ def plot_feature_importance(
     save_figure(fig, "17_feature_importance_extra_trees.png")
 
 
+def save_per_crop_metrics(
+    predictions: dict[str, pd.DataFrame],
+    filename: str = "per_crop_metrics_extra_trees.xlsx",
+) -> dict[str, pd.DataFrame]:
+    """Save R2, MAE, RMSE and NRMSE per crop to Excel, one sheet per model.
+
+    ``predictions`` maps a sheet name to the output of
+    ``temporal_out_of_fold_predictions``. Each crop's metrics pool its rows from
+    the four validation years, using the same calculation as train.py. NRMSE is
+    RMSE divided by the crop's mean actual yield.
+    """
+    tables = {}
+    for name, oof in predictions.items():
+        metrics = print_temporal_species_results(
+            oof.rename(columns={"yield": "actual", "predicted_yield": "y_pred"}),
+            name, verbose=False,
+        )
+        table = metrics[
+            ["crop_species", "n_validation", "R2", "MAE", "NRMSE", "RMSE"]
+        ].sort_values("R2", ascending=False, na_position="last")
+        table["crop_species"] = table["crop_species"].str.replace("_", " ", regex=False)
+        tables[name] = table.rename(columns={
+            "crop_species": "Crop", "n_validation": "Validation records",
+            "MAE": "MAE (t/ha)", "RMSE": "RMSE (t/ha)",
+        }).reset_index(drop=True)
+        print(f"\nPer-crop metrics: {name}")
+        print(tables[name].to_string(index=False, float_format=lambda value: f"{value:.3f}"))
+
+    output_path = OUTPUT_DIR.parent / filename
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
+        for name, table in tables.items():
+            table.to_excel(writer, sheet_name=name, index=False)
+            sheet = writer.sheets[name]
+            sheet.freeze_panes = "B2"
+            sheet.auto_filter.ref = sheet.dimensions
+            for column, width in zip("ABCDEF", (24, 20, 10, 13, 10, 13)):
+                sheet.column_dimensions[column].width = width
+            for row in sheet.iter_rows(min_row=2, min_col=3):
+                for cell in row:
+                    cell.number_format = "0.000"
+    print(f"Saved {output_path}")
+    return tables
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     yield_data, ecocrop_data = load_analysis_data()
@@ -1154,6 +1199,10 @@ def main() -> None:
     # adv_oof_predictions = temporal_out_of_fold_predictions(
     #     load_advanced_model_data(), model_path=ADV_MODEL_PATH
     # )
+    save_per_crop_metrics({
+        "Malaysian model": oof_predictions,
+        #"Tropical model": adv_oof_predictions,
+    })
 
     print(f"Created plots in {OUTPUT_DIR}")
 
