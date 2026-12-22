@@ -26,7 +26,7 @@ from sklearn.compose import make_column_transformer
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.compose import TransformedTargetRegressor
-from sklearn.model_selection import KFold, train_test_split
+from sklearn.model_selection import GroupKFold, KFold, LeaveOneGroupOut, train_test_split
 from sklearn.base import clone
 from xgboost import XGBRegressor
 from catboost import CatBoostRegressor
@@ -365,7 +365,7 @@ def create_models( cat_features_i, numerical_features, categorical_features):
         regressor=Pipeline([
         ('preprocessor',preprocessor),
         ('model', DecisionTreeRegressor(
-            max_depth=10,
+            max_depth=8,
             random_state=42
         ))
            ]),
@@ -575,18 +575,18 @@ def create_models( cat_features_i, numerical_features, categorical_features):
     models = { #scores for without historical yield 
         #"Ensemble": ensemble, #0.57, 
         #"Ensemble Stacking": ensemble_stacking,
-        #"Linear Regression": linear_model,
+        "Linear Regression": linear_model,
         #"Ridge Regression": ridge_model,
         #"Elastic Regression": elastic_model,
-        #"svm": svm_model,
-        "KNN": knn_model, # 0.55, 0.53
+        # "svm": svm_model,
+        #"KNN": knn_model, # 0.55, 0.53
         #"Bagged KNN": bagged_knn_model,  # 0.55, 0.53
         #"Decision Tree": decision_tree_model,
         #"Random Forest": random_forest_model,
-        #"Gradient Boosting": gradient_boosting_model,
+        "Gradient Boosting": gradient_boosting_model,
         #"XGBoost": xgboost_model,
         #"LightGBM": lightgbm_model,
-        "CatBoost": catboost_model,  #0.54, 0.51
+        #"CatBoost": catboost_model,  #0.54, 0.51
         "Extra Trees Regressor": extra_trees_model, #0.53, 
     }
 
@@ -939,6 +939,76 @@ def perform_4fold_temporal_eval(models_list, X, y, years, save_path=None, evalua
     return results, feature_importances
 
 
+def perform_grouped_eval(models_list, X, y, districts, states, save_path=None, evaluation_set=""):
+    """Evaluate models on districts, then states, that are absent from training.
+
+    Two splits are run: 5-fold with whole districts held out, and
+    leave-one-state-out. ``districts`` and ``states`` only define the folds and
+    are not model features. Metrics are pooled over all held-out predictions;
+    R2_std is the spread of R2 across folds.
+    """
+    grouped_splits = {
+        "Unseen districts (5-fold)": list(
+            GroupKFold(n_splits=5, shuffle=True, random_state=42).split(X, y, districts)
+        ),
+        "Unseen states (leave-one-out)": list(LeaveOneGroupOut().split(X, y, states)),
+    }
+    rows = []
+
+    for split_name, folds in grouped_splits.items():
+        # the baseline does not depend on the model, so compute it once per fold
+        baselines = [
+            predict_crop_mean_baseline(X.iloc[train_idx], y.iloc[train_idx], X.iloc[test_idx])
+            for train_idx, test_idx in folds
+        ]
+
+        for model_name, model in models_list.items():
+            fold_predictions = []
+            for fold, ((train_idx, test_idx), baseline) in enumerate(zip(folds, baselines), start=1):
+                _, fold_results = train_crop_yield_model(
+                    X.iloc[train_idx], X.iloc[test_idx],
+                    y.iloc[train_idx], y.iloc[test_idx], clone(model)
+                )
+                fold_predictions.append(
+                    fold_results["predictions"].assign(baseline_pred=baseline, fold=fold)
+                )
+
+            oof = pd.concat(fold_predictions, ignore_index=True)
+            fold_r2 = [r2_score(f["actual"], f["y_pred"]) for _, f in oof.groupby("fold")]
+            mae = mean_absolute_error(oof["actual"], oof["y_pred"])
+            baseline_mae = mean_absolute_error(oof["actual"], oof["baseline_pred"])
+            row = {
+                "Evaluation set": evaluation_set,
+                "Split": split_name,
+                "Model": model_name,
+                "Folds": len(folds),
+                "MAE": mae,
+                "RMSE": mean_squared_error(oof["actual"], oof["y_pred"]) ** 0.5,
+                "NRMSE": mean_normalized_rmse(oof["actual"], oof["y_pred"]),
+                "R2": r2_score(oof["actual"], oof["y_pred"]),
+                "R2_std": np.std(fold_r2, ddof=1),
+                "Baseline_MAE": baseline_mae,
+                "Baseline_RMSE": mean_squared_error(oof["actual"], oof["baseline_pred"]) ** 0.5,
+                "Baseline_NRMSE": mean_normalized_rmse(oof["actual"], oof["baseline_pred"]),
+                "Baseline_R2": r2_score(oof["actual"], oof["baseline_pred"]),
+                "MAE_improvement_pct": 100 * (baseline_mae - mae) / baseline_mae,
+            }
+            rows.append(row)
+            print(
+                f"{split_name}, {model_name}: MAE={row['MAE']:.4f}, RMSE={row['RMSE']:.4f}, "
+                f"R²={row['R2']:.4f} ± {row['R2_std']:.4f}; "
+                f"baseline MAE={baseline_mae:.4f}, R²={row['Baseline_R2']:.4f}"
+            )
+
+    results = pd.DataFrame(rows)
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        results.to_csv(save_path, index=False)
+        print(f"Saved grouped evaluation results to {save_path}")
+    return results
+
+
 def test_models( X, y, model_name ,
         categorical_features, numerical_features,
         results_df, feature_importance, temporal_results, temporal_feature_importances,
@@ -1034,12 +1104,14 @@ def main() -> None:
         # 'avg_temp_min',
         # "diff_from_maxtmp",
         # "diff_from_mintmp",
-        #"rainfall_mean",
-        #'et0_fao_evapotranspiration',
-        #'shortwave_radiation_sum',
-        #"rain_days",
-        #"heavy_rain_days",
-        #"xtrm_rain_days",
+        # "diff_from_min_rain",
+        # "diff_from_max_rain",
+        # "rainfall_mean",
+        # 'et0_fao_evapotranspiration',
+        # 'shortwave_radiation_sum',
+        # "rain_days",
+        # "heavy_rain_days",
+        # "xtrm_rain_days",
         "latitude",
         "longitude",
         "ph_diff", 
@@ -1048,14 +1120,30 @@ def main() -> None:
         "cec",
         "nitrogen",
         "clay",
+        # "soc_bin",
+        # "cec_bin",
+        # "nitrogen_bin",
+        # "clay_bin",
     ]
 
     X = X_orig[categorical_features + numerical_features + ['year'] ]
    
-    results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features,
-                results_df, feature_importance, temporal_results, temporal_feature_importances,
-                #past_yield_data=past_yield_data
-                )
+    # results_df, feature_importance, temporal_results, temporal_feature_importances = test_models(X, y, "Advanced model",categorical_features, numerical_features,
+    #             results_df, feature_importance, temporal_results, temporal_feature_importances,
+    #             #past_yield_data=past_yield_data
+    #             )
+
+    # advanced model only: test on districts and states it was not trained on
+    X_grouped = X.drop(columns=["year"])
+    perform_grouped_eval(
+        create_models(
+            [X_grouped.columns.get_loc(col) for col in categorical_features],
+            numerical_features, categorical_features
+        ),
+        X_grouped, y, districts=X_orig["district"], states=X_orig["state"],
+        save_path=MODEL_DATA_DIR / "grouped_eval_advanced.csv",
+        evaluation_set="Advanced model",
+    )
 
 
     # model for soil + weather vars only

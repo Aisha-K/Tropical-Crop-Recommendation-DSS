@@ -38,6 +38,17 @@ ECOCROP_MATCHED_COLUMNS = [
 # features in feature.load_yield_data_features and the DNN inputs.
 YIELD_ECOCROP_COLUMNS = ["TOPMN", "TOPMX", "TMIN", "TMAX", "ROPMN", "ROPMX", "PHOPMN", "PHOPMX"]
 
+# Cut-offs splitting each soil variable into 0 = low, 1 = medium, 2 = high.
+# They are rounded values near the terciles of the 155 Malaysian districts, not
+# agronomic classes, and use the units of soil_data.csv (SoilGrids units:
+# soc dg/kg, cec mmol(c)/kg, nitrogen cg/kg, clay g/kg).
+SOIL_BIN_EDGES = {
+    "soc": (550, 800),
+    "cec": (145, 180),
+    "nitrogen": (255, 310),
+    "clay": (380, 400),
+}
+
 LOOKUP_TABLES = {
     "item_lookup": (RAW_DATA_DIR / "lookup_item.csv", None),
     "premise_lookup": (RAW_DATA_DIR / "lookup_premise.csv", None),
@@ -139,6 +150,30 @@ def get_annual_climate_averages(climate_df: pd.DataFrame, index: int) -> pd.Data
     }, inplace=True)
 
     return annual_averages
+
+
+def add_rainfall_differences(df: pd.DataFrame, annual_rainfall) -> pd.DataFrame:
+    """Add the distance of annual rainfall (mm) from each crop's optimal range.
+
+    Same sign convention as diff_from_mintmp and diff_from_maxtmp: both values
+    are positive inside the optimal range. A negative diff_from_min_rain means
+    too dry and a negative diff_from_max_rain means too wet.
+    """
+    df = df.copy()
+    df["diff_from_min_rain"] = annual_rainfall - df["ROPMN"]
+    df["diff_from_max_rain"] = df["ROPMX"] - annual_rainfall
+    return df
+
+
+def add_soil_bins(df: pd.DataFrame) -> pd.DataFrame:
+    """Add soc_bin, cec_bin, nitrogen_bin and clay_bin (0 low, 1 medium, 2 high)."""
+    df = df.copy()
+    for column, edges in SOIL_BIN_EDGES.items():
+        # a value equal to a cut-off goes in the higher bin; missing stays missing
+        df[f"{column}_bin"] = pd.cut(
+            df[column], bins=[-np.inf, *edges, np.inf], right=False, labels=False
+        )
+    return df
 
 
 def get_price_data() -> pd.DataFrame:
@@ -536,6 +571,11 @@ def main() -> None:
 
     #remove certain rows
     new_yield_df = remove_rows(new_yield_df)
+
+    # annual rainfall is the sum of the 12 monthly totals
+    annual_rainfall = new_yield_df[list(range(1, 13))].sum(axis=1, min_count=12)
+    new_yield_df = add_rainfall_differences(new_yield_df, annual_rainfall)
+    new_yield_df = add_soil_bins(new_yield_df)
     
     summarize_dataset("Yield with climate and soil data", new_yield_df)
     dataframes.append(("yield_with_climate", new_yield_df))
