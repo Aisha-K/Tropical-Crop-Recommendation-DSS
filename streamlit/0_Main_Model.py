@@ -128,7 +128,7 @@ if results is not None and not results.empty:
         #"relative_yield_deviation_pct": "Yield deviation (%)",
         "yield_score": "Yield score",
     })
-    display["Composite score (0–100)"] = results["composite_score"]
+    display["Composite score"] = results["composite_score"]
     if "Scientific name" in display.columns:
         scientific_names = (
             load_eco_suitability_data()
@@ -147,7 +147,7 @@ if results is not None and not results.empty:
             "Crop", "Scientific name", "Eco score",
             #"Yield deviation (%)",
             "Yield score",
-            "Composite score (0–100)", "Predicted yield (t/ha)",
+            "Composite score", "Predicted yield (t/ha)",
             "Total predicted yield (tonnes)",
         ] if column in display.columns
     ]
@@ -157,7 +157,7 @@ if results is not None and not results.empty:
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
             #"Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
-            "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
+            "Composite score": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
             "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
         },

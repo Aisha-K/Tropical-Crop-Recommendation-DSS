@@ -134,15 +134,15 @@ if results is not None and not results.empty:
         "revenue_score": "Revenue score",
         "predicted_yield_t_ha": "Predicted yield (t/ha)",
         "estimated_yield_tonnes": "Total predicted yield (tonnes)",
-        "price_myr_per_kg": "FAMA annual average price (RM/kg)",
+        "price_myr_per_kg": "FAMA price (RM/kg)",
         "estimated_revenue_rm": "Estimated revenue (RM)",
     }).copy()
     display["Crop"] = display["Crop"].astype(str).str.replace("_", " ", regex=False)
-    display["Composite score (0–100)"] = results["composite_score"]
+    display["Composite score"] = results["composite_score"]
     columns = [
         "Crop", "Scientific name", "Eco score", "Revenue score",
-        "Composite score (0–100)", "Predicted yield (t/ha)",
-        "FAMA annual average price (RM/kg)", "Estimated revenue (RM)",
+        "Composite score", "Predicted yield (t/ha)",
+        "FAMA price (RM/kg)", "Estimated revenue (RM)",
         "Total predicted yield (tonnes)",
     ]
     st.dataframe(
@@ -152,10 +152,10 @@ if results is not None and not results.empty:
         column_config={
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
             "Revenue score": st.column_config.NumberColumn(format="%.1f"),
-            "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
+            "Composite score": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
             "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
-            "FAMA annual average price (RM/kg)": st.column_config.NumberColumn(format="RM %.1f"),
+            "FAMA price (RM/kg)": st.column_config.NumberColumn(format="RM %.1f"),
             "Estimated revenue (RM)": st.column_config.NumberColumn(format="RM %.0f"),
         },
     )

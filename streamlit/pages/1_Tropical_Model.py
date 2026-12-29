@@ -117,13 +117,13 @@ if results is not None:
     display_results["Crop"] = display_results["Crop"].astype(str).str.replace(
         "_", " ", regex=False
     )
-    display_results["Composite score (0–100)"] = results["composite_score"]
+    display_results["Composite score"] = results["composite_score"]
     st.dataframe(
         display_results[[
             "Crop", "Scientific name", "Eco score", 
             #"Yield deviation (%)", 
             "Yield score",
-            "Composite score (0–100)", "Predicted yield (t/ha)",
+            "Composite score", "Predicted yield (t/ha)",
             "Total predicted yield (tonnes)",
         ]],
         use_container_width=True,
@@ -132,7 +132,7 @@ if results is not None:
             "Eco score": st.column_config.NumberColumn(format="%.1f"),
             #"Yield deviation (%)": st.column_config.NumberColumn(format="%.1f%%"),
             "Yield score": st.column_config.NumberColumn(format="%.1f"),
-            "Composite score (0–100)": st.column_config.NumberColumn(format="%.1f"),
+            "Composite score": st.column_config.NumberColumn(format="%.1f"),
             "Predicted yield (t/ha)": st.column_config.NumberColumn(format="%.1f"),
             "Total predicted yield (tonnes)": st.column_config.NumberColumn(format="%.1f"),
         },
