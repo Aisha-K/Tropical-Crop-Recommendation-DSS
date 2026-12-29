@@ -1,6 +1,7 @@
 # Import the function from  sibling scripts
 import fetch_climate_data
 import fetch_price_data
+import feature
 import pandas as pd
 import data_processing
 import fetch_soil_data
@@ -14,9 +15,10 @@ def main():
     #price_scraping.main() #no need
     #fetch_price_data.main() #no need, csv uploaded to repo directly used by data_processing.py
     fetch_soil_data.main()
-
+    
     #process data
     data_processing.main()
+    feature.main()
 
     # train the model and save it
     train.main()

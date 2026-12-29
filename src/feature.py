@@ -16,7 +16,36 @@ DATA_FILENAME = "yield_with_climate_cleaned.csv"
 TARGET_COLUMNS = ("yield",)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CLEANED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
+YIELD_DATA_PATH = CLEANED_DATA_DIR / "yield_with_climate_cleaned.csv"
+PRICE_DATA_PATH = CLEANED_DATA_DIR / "commodity_prices_2026_annual_average_cleaned.csv"
+REFERENCE_VALUES_PATH = CLEANED_DATA_DIR / "reference_values.csv"
 
+
+
+"""Save national P5 and P95 reference values for yield and revenue to a CSV."""
+def build_reference_values() -> pd.DataFrame:
+    """Yield (t/ha): one row per crop. Revenue (RM/ha): one row for all crops."""
+    yields = pd.read_csv(YIELD_DATA_PATH, usecols=["crop_species", "yield"])
+    prices = pd.read_csv(
+        PRICE_DATA_PATH, usecols=["crop_species", "annual_average_price"]
+    )
+
+    reference = (
+        yields.groupby("crop_species")["yield"]
+        .quantile([0.05, 0.95]).unstack()
+        .set_axis(["p5", "p95"], axis=1).reset_index()
+    )
+    reference.insert(0, "metric", "yield")
+
+    # t/ha * 1000 kg/t * RM/kg = RM/ha; crops without a price are left out
+    priced = yields.merge(prices, on="crop_species")
+    revenue = priced["yield"] * 1000 * priced["annual_average_price"]
+    reference.loc[len(reference)] = [
+        "revenue", "all", revenue.quantile(0.05), revenue.quantile(0.95)
+    ]
+
+    reference.to_csv(REFERENCE_VALUES_PATH, index=False)
+    return reference
 
 
 def load_yield_data_features(path: Optional[str] = None, target_col = 'yield') -> Tuple[pd.DataFrame, Optional[pd.Series]]:
@@ -160,3 +189,4 @@ def add_shrunk_cell_mean(df: pd.DataFrame, k: float = 3, verbose: bool = True) -
 if __name__ == "__main__":
 	X, y = load_yield_data_features()
 	print(f"Features: {X.shape[0]} rows, {X.shape[1]} columns")
+	print(build_reference_values())

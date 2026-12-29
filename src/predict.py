@@ -352,14 +352,15 @@ def rank_by_suitability_and_revenue(
         ranked["price_myr_per_kg"] * ranked["estimated_yield_tonnes"] * 1000
     )
 
-    ranked["eco_score_normalized"] = min_max_normalize_100(
-        ranked["overall_score"]
-    )
+    ranked["eco_score"] = pd.to_numeric(
+        ranked["overall_score"], errors="coerce"
+    ).clip(0, 100)
+
     ranked["revenue_score"] = min_max_normalize_100(
         ranked["estimated_revenue_rm"]
     )
     ranked["composite_score"] = (
-        ranked["eco_score_normalized"] * 0.5
+        ranked["eco_score"] * 0.5
         + ranked["revenue_score"] * 0.5
     )
     ranked = ranked.sort_values(
