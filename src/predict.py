@@ -20,6 +20,8 @@ YIELD_DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "
 HISTORY_SOURCE_COLUMNS = ["state", "district", "crop_species", "year", "yield"]
 HISTORY_FEATURES = PAST_YIELD_FEATURES + SHRUNK_CELL_FEATURES
 #WEATHER_2027_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "weather_df_api_2027_cleaned.csv"
+# national P5 and P95 values made by build_reference_values.py
+REFERENCE_VALUES_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "reference_values.csv"
 DISTRICT_LAT_LONG_PATH = Path(__file__).resolve().parents[1] / "data" / "processed" / "district_lat_long_cleaned.csv"
 
 @st.cache_resource
@@ -56,6 +58,12 @@ def load_national_mean_yields() -> pd.Series:
         totals["planted_area"].where(totals["planted_area"].gt(0))
     )
     return national_means.replace([np.inf, -np.inf], np.nan)
+
+@st.cache_resource
+def load_reference_values() -> pd.DataFrame:
+    """Load the national P5 and P95 values used to score yield and revenue."""
+    return pd.read_csv(REFERENCE_VALUES_PATH)
+
 
 @st.cache_resource
 def load_yield_history_data() -> pd.DataFrame:
@@ -278,12 +286,19 @@ def score_relative_yield_deviation(deviation: float) -> float:
         return 100
 
 
+def score_against_reference(values: pd.Series, p5, p95) -> pd.Series:
+    """Score values 0-100 on a fixed national range: p5 or less is 0, p95 or more is 100."""
+    return ((values - p5) / (p95 - p5) * 100).clip(0, 100)
+
+
 def rank_by_suitability_and_yield(
     yield_df: pd.DataFrame,
     hectares: float,
 ) -> pd.DataFrame:
-    """Rank predicted crops by an equal blend of EcoCrop and relative yield.
+    """Rank predicted crops by an equal blend of EcoCrop and yield score.
 
+    The yield score places each crop's predicted yield within that crop's own
+    national range, so scores are comparable across districts.
     ``hectares`` only sets the farm's total predicted yield, not the ranking.
     """
     ranked = yield_df.copy()
@@ -296,9 +311,12 @@ def rank_by_suitability_and_yield(
     ranked["relative_yield_deviation_pct"] = calculate_relative_yield_deviation(
         ranked["predicted_yield_t_ha"], ranked["national_mean_yield_t_ha"]
     )
-    ranked["yield_score"] = (
-        ranked["relative_yield_deviation_pct"]
-        .rank(pct=True) * 100
+    reference = load_reference_values()
+    yield_reference = reference[reference["metric"] == "yield"].set_index("crop_species")
+    ranked["yield_score"] = score_against_reference(
+        ranked["predicted_yield_t_ha"],
+        ranked["crop_species"].map(yield_reference["p5"]),
+        ranked["crop_species"].map(yield_reference["p95"]),
     ).fillna(50.0)
 
     ranked["composite_score"] = (
@@ -323,7 +341,11 @@ def rank_by_suitability_and_revenue(
     yield_df: pd.DataFrame,
     hectares: float,
 ) -> pd.DataFrame:
-    """Add annual price, yield, and revenue fields, then rank EcoCrop + revenue."""
+    """Add annual price, yield, and revenue fields, then rank EcoCrop + revenue.
+
+    The revenue score uses revenue per hectare on one national range, so scores
+    are comparable across districts and do not depend on ``hectares``.
+    """
     annual_prices = load_annual_average_price_data()
     if "crop_species" not in annual_prices.columns:
         annual_prices = annual_prices.rename(columns={"commodity_english": "crop_species"})
@@ -356,8 +378,15 @@ def rank_by_suitability_and_revenue(
         ranked["overall_score"], errors="coerce"
     ).clip(0, 100)
 
-    ranked["revenue_score"] = min_max_normalize_100(
-        ranked["estimated_revenue_rm"]
+    ranked["estimated_revenue_rm_per_ha"] = (
+        ranked["price_myr_per_kg"] * ranked["predicted_yield_t_ha"] * 1000
+    )
+    reference = load_reference_values()
+    revenue_reference = reference[reference["metric"] == "revenue"].iloc[0]
+    ranked["revenue_score"] = score_against_reference(
+        ranked["estimated_revenue_rm_per_ha"],
+        revenue_reference["p5"],
+        revenue_reference["p95"],
     )
     ranked["composite_score"] = (
         ranked["eco_score"] * 0.5
