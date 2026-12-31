@@ -1,10 +1,10 @@
-# Malaysian/Tropical Crop Recommendation DSS — Starter
+# Malaysian Crop Recommendation DSS with Tropical Crops
 
 A Streamlit starter application for a master's thesis crop-recommendation
 Decision Support System (DSS). This project aims to
 cover research gaps by creating a hybrid DSS combining yield prediction,  price estimatation, and ecological suitability  to provide
 recommendations to farmers for crops to grow on their soil. Furthermore, it is trained on
-Malaysian data to provide a model for tropical climates with tropical crops. A total of XX crops are considered.
+Malaysian data to provide a model for Malaysia with tropical crops. A total of 66 crops are considered in the final DSS.
 
 
 Note: District-level data is used for yield prediction, reducing accuracy. Price predictions is limited to crops available in FAMA 2026 data.
@@ -13,7 +13,7 @@ Note: District-level data is used for yield prediction, reducing accuracy. Price
 
 - Frontend: Streamlit UI (Material Design-inspired theme based on `jmedia65/awesome-streamlit-themes`)
 - Backend: models 
-    - API calls for weather data
+    - API calls for weather forecast data
     - ML Yield model (core)
     - Rule-based ecological ecocrop suitability model
     - Basic prica data for revenue

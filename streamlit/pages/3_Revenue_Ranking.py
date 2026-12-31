@@ -44,7 +44,7 @@ def load_locations() -> pd.DataFrame:
 st.title("Price ranking: all crops")
 st.caption(
     "A model for Malaysia crop recommendation incorporting revenue estimation using wholesale price averages"
-    "*For select (19) crops only*."
+    "*For select (18) crops only*."
 )
 
 st.subheader("Your farm")
@@ -112,7 +112,7 @@ if st.session_state.get("price_ranking_error"):
 results = st.session_state.get("price_ranking_results")
 if results is not None and not results.empty:
     st.divider()
-    st.subheader(f"Top priced crops for {district}, {state}")
+    st.subheader(f"Top crops for {district}, {state}, with revenue")
     metric_cols = st.columns(3)
     best = results.iloc[0]
     metric_cols[0].metric(
@@ -162,4 +162,6 @@ if results is not None and not results.empty:
     st.caption(
         "Composite score = 50% normalized EcoCrop suitability + 50% normalized estimated revenue. "
         "Revenue uses the Malaysian model's predicted yield, farm size, and 2026 FAMA WHOLESALE annual average price."
+        "Crops include: banana, calamondin_lime, cassava, cempedak, durian, ginger, guava, jackfruit, lime, mango, papaya, pineapple, pomelo, rambutan, starfruit, sweet_potato, tomato, watermelon"
+
     )
