@@ -43,9 +43,10 @@ def load_locations() -> pd.DataFrame:
 
 st.title("Price ranking: all crops")
 st.caption(
-    "A model for Malaysia crop recommendation incorporting revenue estimation using wholesale price averages"
-    "*For select (18) crops only*."
-)
+    "A model for Malaysia crop recommendation incorporting revenue estimation using wholesale price averages in addition to soil/climate (ecological) constraints.  \n"
+    "A total of  **18 crops** are considered in this ranking.  \n"           
+    "Fertilization according to local practices is assumed.")
+
 
 st.subheader("Your farm")
 st.write("Choose your location and farm size to rank crops with available annual prices.")
