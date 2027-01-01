@@ -582,7 +582,7 @@ def plot_top_species_r2_vs_baseline(oof_predictions: pd.DataFrame, model_name: s
         y + height / 2,
         top_species["Baseline_R2"],
         height,
-        label="Crop-mean baseline",
+        label="Crop-district mean baseline",
         color=NEUTRAL_COLOR
     )
     # label each species with the model's R² gain over the baseline
@@ -645,7 +645,7 @@ def plot_species_largest_r2_difference(
     ax.barh(y - height / 2, top_species["R2"], height, label=model_name, color=PLOT_COLOR)
     ax.barh(
         y + height / 2, top_species["Baseline_R2"], height,
-        label="Crop-mean baseline", color=NEUTRAL_COLOR,
+        label="Crop-district mean baseline", color=NEUTRAL_COLOR,
     )
     x_max = float(np.nanmax(top_species[["R2", "Baseline_R2"]].to_numpy()))
     for position, (_, row) in zip(y, top_species.iterrows()):
@@ -981,7 +981,7 @@ def plot_soil_district_heatmaps(
         ax.add_collection(collection)
         _draw_district_borders(ax, districts)
         _format_map_axes(ax, bounds)
-        ax.set_title(f"{settings['label']} — district means (soil_data.csv)")
+        ax.set_title(f"{settings['label']} at 5-15 cm (district means)")
         fig.colorbar(collection, ax=ax, label=settings["label"], shrink=0.8)
         fig.tight_layout()
         save_figure(fig, f"09_soil_district_{feature}.png")
@@ -1087,7 +1087,7 @@ def plot_district_revenue(
                        "revenue_rm_per_ha", ascending=False).to_string(index=False))
 
 
-def plot_feature_importance(
+def plot_feature_importance_both_models(
     model: str = "Extra Trees Regressor",
     path: Path = FEATURE_IMPORTANCE_PATH,
 ) -> None:
@@ -1121,8 +1121,35 @@ def plot_feature_importance(
     axes[0].set_ylabel("Feature")
     fig.suptitle(f"{model} feature importance (mean over four temporal folds)")
     fig.tight_layout()
-    save_figure(fig, "17_feature_importance_extra_trees.png")
+    save_figure(fig, "17b_feature_importance_extra_trees.png")
 
+def plot_feature_importance(
+    model: str = "Extra Trees Regressor",
+    path: Path = FEATURE_IMPORTANCE_PATH,
+) -> None:
+    """Plot one model's mean feature importance for the Malaysian model.
+
+    Importances are the means over the four temporal folds written by train.py.
+    """
+    importance = pd.read_csv(path)
+    importance = importance[
+        (importance["Model"] == model)
+        & (importance["Evaluation set"] == "Malaysian model")
+    ].sort_values("importance")
+    if importance.empty:
+        raise ValueError(f"No {model} importances for: Malaysian model")
+
+    labels = importance["feature"].str.replace("_", " ", regex=False).replace({"ph diff": "pH diff"})
+    fig, ax = plt.subplots(figsize=(8, 0.45 * len(importance) + 1.8))
+    bars = ax.barh(labels, importance["importance"], color=PLOT_COLOR, height=0.65)
+    ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=9.5, color="#333333")
+    ax.set_title(f"Malaysian model: {model} feature importance\n(mean over four temporal folds)")
+    ax.set_xlabel("Mean feature importance")
+    ax.set_ylabel("Feature")
+    ax.set_xlim(0, importance["importance"].max() * 1.15)
+    ax.grid(axis="x", alpha=0.25)
+    fig.tight_layout()
+    save_figure(fig, "17_feature_importance_extra_trees.png")
 
 def save_per_crop_metrics(
     predictions: dict[str, pd.DataFrame],

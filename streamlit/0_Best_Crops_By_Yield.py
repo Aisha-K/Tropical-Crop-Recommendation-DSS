@@ -45,7 +45,7 @@ def load_locations() -> pd.DataFrame:
 
 st.title("🌱 Cropwise: Malaysia Model")
 st.caption(
-    "A model for Malaysia, recommending the crops using yield predictions and soil/climate (ecological) constraints.  \n"
+    "A model for Malaysia, recommending the top crops using yield predictions and soil/climate (ecological) constraints.  \n"
     "A total of **66 crops** are considered in this ranking.  \n"
     "Fertilization according to local practices is assumed."
 )
